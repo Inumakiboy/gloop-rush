@@ -20,6 +20,8 @@ const DT = 1 / TICK;
 const PELLET_TARGET = 450;
 const START_MASS = 20;
 const COLOR_COUNT = 10;
+const SKIN_COUNT = 12; // cosmetic skins (the client has the list)
+const COIN_TARGET = 60; // gold coins lying around the arena
 const VIEW_HALF_W = 1900; // what a client can see; used to cull what we send
 const VIEW_HALF_H = 1100;
 const IDLE_KICK_MS = 120000;
@@ -102,6 +104,13 @@ function spawnPowerup() {
 }
 for (let i = 0; i < 3; i++) spawnPowerup();
 
+const coins = new Map(); // id -> { id, x, y }
+function spawnCoin() {
+  const id = nextId++;
+  coins.set(id, { id, x: rnd(30, WORLD - 30), y: rnd(30, WORLD - 30) });
+}
+for (let i = 0; i < COIN_TARGET; i++) spawnCoin();
+
 function pickSpawn() {
   // Try a few random spots and keep the one furthest from everyone else.
   let best = { x: WORLD / 2, y: WORLD / 2 };
@@ -138,6 +147,7 @@ function createPlayer(name, socket, bot) {
     fx: { speed: 0, shield: 0, magnet: 0 }, // time (ms) when each effect ends
     combo: 0,
     comboUntil: 0,
+    skin: 0,
     hurtUntil: Date.now() + SPAWN_SAFE_MS,
   };
   players.set(p.id, p);
@@ -155,7 +165,7 @@ function kill(victim, killer) {
   players.delete(victim.id);
   if (victim.socket) {
     victim.socket.data.player = null;
-    victim.socket.emit('dead', { by: killer.name, score: Math.round(victim.m), wave: waveNo });
+    victim.socket.emit('dead', { by: killer.name, score: Math.round(victim.m) });
   }
 }
 
@@ -165,7 +175,7 @@ function applyPower(p, type) {
   else if (type === 1) p.fx.shield = now + SHIELD_MS;
   else if (type === 2) p.fx.magnet = now + MAGNET_MS;
   else if (type === 3) p.m += FEAST_MASS;
-  else if (type === 5) p.m += 60; // golden jackpot
+  else if (type === 5) { p.m += 60; if (p.socket) p.socket.emit('coin', { n: 25 }); } // golden jackpot
   else { p.m = Math.max(START_MASS, p.m * 0.8); p.combo = 0; } // troll orb
   if (p.socket) p.socket.emit('power', { t: type });
 }
@@ -223,7 +233,6 @@ function botThink(p, list) {
 function maintainPopulation() {
   if (powerups.size < POWERUP_TARGET && Math.random() < 0.6) spawnPowerup();
   const humanCount = humans();
-  if (humanCount === 0) { walls.length = 0; waveNo = 0; nextWaveAt = Date.now() + 12000; }
   const bots = [...players.values()].filter((p) => p.bot);
   const want = Math.max(0, TARGET_POP - humanCount);
   for (let i = bots.length; i < want; i++) {
@@ -236,74 +245,6 @@ function maintainPopulation() {
   const now = Date.now();
   for (const p of players.values()) {
     if (!p.bot && now - p.lastInput > IDLE_KICK_MS) p.socket.disconnect(true);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Wall waves: a wall sweeps across the arena with one gap. Get through the gap!
-// Waves get faster, with smaller gaps, the longer the server keeps running.
-// ---------------------------------------------------------------------------
-const walls = [];
-let waveNo = 0;
-let nextWaveAt = Date.now() + 12000;
-
-function startWave(now) {
-  waveNo++;
-  const lvl = Math.min(waveNo, 12);
-  const n = lvl >= 6 ? 2 : 1;
-  for (let i = 0; i < n; i++) {
-    const ori = (i + waveNo) % 2; // 0: band moves up/down, 1: band moves left/right
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    const gapW = Math.max(340, 760 - lvl * 35);
-    const th = 70;
-    walls.push({
-      id: nextId++, ori, dir, th, gapW,
-      gapC: rnd(gapW / 2 + 100, WORLD - gapW / 2 - 100),
-      speed: 200 + lvl * 22,
-      warnUntil: now + 2500,
-      pos: dir > 0 ? -th : WORLD,
-      hit: new Set(), done: new Set(),
-    });
-  }
-  nextWaveAt = now + Math.max(9000, 22000 - lvl * 1000);
-}
-
-function updateWalls(now, list) {
-  if (!walls.length && now >= nextWaveAt && humans() > 0) startWave(now);
-  for (let i = walls.length - 1; i >= 0; i--) {
-    const w = walls[i];
-    if (now < w.warnUntil) continue;
-    const prevC = w.pos + w.th / 2;
-    w.pos += w.dir * w.speed * DT;
-    if (w.pos > WORLD || w.pos + w.th < 0) { walls.splice(i, 1); continue; }
-    const c = w.pos + w.th / 2;
-    for (const p of list) {
-      if (!p.alive) continue;
-      const r = radiusOf(p.m);
-      const along = w.ori === 0 ? p.y : p.x;
-      const across = w.ori === 0 ? p.x : p.y;
-      const inBand = along + r > w.pos && along - r < w.pos + w.th;
-      const inGap = across - r > w.gapC - w.gapW / 2 && across + r < w.gapC + w.gapW / 2;
-      const safe = now < p.fx.shield || now < p.hurtUntil;
-      if (inBand && !inGap && !safe) {
-        p.combo = 0;
-        p.hurtUntil = now + 1500;
-        w.hit.add(p.id);
-        if (p.m <= START_MASS * 1.5) { kill(p, { name: 'the Wall' }); continue; }
-        p.m = Math.max(START_MASS, p.m * 0.65);
-        if (p.socket) p.socket.emit('hit', {});
-      } else if (!safe && !w.hit.has(p.id) && !w.done.has(p.id) && (prevC - along) * (c - along) <= 0 && inGap) {
-        // The wall just passed over us without touching: reward the risk, more for a near miss.
-        w.done.add(p.id);
-        const edge = Math.min(across - (w.gapC - w.gapW / 2), w.gapC + w.gapW / 2 - across) - r;
-        const close = edge < 50;
-        const bonus = close ? 20 : 8;
-        p.m += bonus;
-        p.combo = (now < p.comboUntil ? p.combo : 0) + (close ? 8 : 3);
-        p.comboUntil = now + COMBO_MS;
-        if (p.socket) p.socket.emit('dodge', { close, bonus });
-      }
-    }
   }
 }
 
@@ -352,9 +293,14 @@ function step() {
         applyPower(p, u.t);
       }
     }
-  }
 
-  updateWalls(now, list);
+    for (const c of coins.values()) {
+      if (Math.hypot(c.x - p.x, c.y - p.y) < radiusOf(p.m) + 12) {
+        coins.delete(c.id);
+        if (p.socket) p.socket.emit('coin', { n: 1 });
+      }
+    }
+  }
 
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
@@ -371,12 +317,14 @@ function step() {
         big.m += small.m * 0.85;
         big.combo = (now < big.comboUntil ? big.combo : 0) + 5;
         big.comboUntil = now + COMBO_MS;
+        if (big.socket) { big.socket.emit('coin', { n: 3 }); big.socket.emit('ate', {}); }
         kill(small, big);
       }
     }
   }
 
   while (pellets.size < PELLET_TARGET) spawnPellet();
+  while (coins.size < COIN_TARGET) spawnCoin();
 }
 
 function broadcast(tick) {
@@ -397,7 +345,7 @@ function broadcast(tick) {
       const ro = radiusOf(o.m);
       if (Math.abs(o.x - p.x) < VIEW_HALF_W + ro && Math.abs(o.y - p.y) < VIEW_HALF_H + ro) {
         const mask = (now < o.fx.speed ? 1 : 0) | (now < o.fx.shield ? 2 : 0) | (now < o.fx.magnet ? 4 : 0);
-        ps.push([o.id, r1(o.x), r1(o.y), r1(ro), o.color, o.name, mask]);
+        ps.push([o.id, r1(o.x), r1(o.y), r1(ro), o.color, o.name, mask, o.skin]);
       }
     }
     const fs_ = [];
@@ -408,9 +356,10 @@ function broadcast(tick) {
     for (const u of powerups.values()) {
       if (Math.abs(u.x - p.x) < VIEW_HALF_W && Math.abs(u.y - p.y) < VIEW_HALF_H) us.push([u.id, Math.round(u.x), Math.round(u.y), u.t]);
     }
+    const cs = [];
+    for (const c of coins.values()) if (Math.abs(c.x - p.x) < VIEW_HALF_W && Math.abs(c.y - p.y) < VIEW_HALF_H) cs.push([Math.round(c.x), Math.round(c.y)]);
     const fx = [Math.max(0, p.fx.speed - now), Math.max(0, p.fx.shield - now), Math.max(0, p.fx.magnet - now)];
-    const wl = walls.map((w) => [w.id, w.ori, Math.round(w.pos), w.th, Math.round(w.gapC), w.gapW, now < w.warnUntil ? Math.ceil((w.warnUntil - now) / 100) : 0, w.dir]);
-    p.socket.volatile.emit('state', { you: { id: p.id, m: Math.round(p.m), fx, cb: now < p.comboUntil ? p.combo : 0 }, p: ps, f: fs_, u: us, w: wl, wave: waveNo, lb: leaderboard, n: online });
+    p.socket.volatile.emit('state', { you: { id: p.id, m: Math.round(p.m), fx, cb: now < p.comboUntil ? p.combo : 0 }, p: ps, f: fs_, u: us, co: cs, lb: leaderboard, n: online });
   }
 }
 
@@ -474,6 +423,8 @@ io.on('connection', (socket) => {
     const p = createPlayer(name, socket, false);
     const pick = Number(data && data.color); // cosmetic only, so the server just checks it is a valid colour
     if (Number.isInteger(pick) && pick >= 0 && pick < COLOR_COUNT) p.color = pick;
+    const sk = Number(data && data.skin); // cosmetic only
+    if (Number.isInteger(sk) && sk >= 0 && sk < SKIN_COUNT) p.skin = sk;
     socket.data.player = p;
     socket.emit('joined', { id: p.id, world: WORLD, name });
   });

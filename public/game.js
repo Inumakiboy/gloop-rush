@@ -23,15 +23,15 @@
   const lvlOf = (xp) => Math.floor(Math.sqrt(xp / 80));
   const titleOf = (l) => TITLES[Math.min(l, TITLES.length - 1)];
   function loadStats() {
-    const d = { best: 0, xp: 0, games: 0 };
+    const d = { best: 0, xp: 0, games: 0, coins: 0, owned: [0], skin: 0, codes: [] };
     try { Object.assign(d, JSON.parse(localStorage.getItem('petri-stats') || '{}')); } catch (_) { /* ignore */ }
     return d;
   }
   function saveStats(st) { try { localStorage.setItem('petri-stats', JSON.stringify(st)); } catch (_) { /* ignore */ } }
   // ---- daily missions + streak (saved on this device) ----
   const MISSIONS = [
-    { k: 'dodge', text: 'Dodge 8 walls', n: 8, mode: 'add' },
-    { k: 'close', text: 'Make 3 close calls', n: 3, mode: 'add' },
+    { k: 'coins', text: 'Collect 25 coins', n: 25, mode: 'add' },
+    { k: 'eat', text: 'Eat 3 cells', n: 3, mode: 'add' },
     { k: 'orbs', text: 'Grab 5 power-up orbs', n: 5, mode: 'add' },
     { k: 'mass', text: 'Reach 120 mass in one run', n: 120, mode: 'max' },
     { k: 'combo', text: 'Hit a x15 combo', n: 15, mode: 'max' },
@@ -41,17 +41,34 @@
     let d = null;
     try { d = JSON.parse(localStorage.getItem('petri-daily') || 'null'); } catch (_) { /* ignore */ }
     const day = today();
-    if (d && d.day === day) return d;
+    if (d && d.day === day && d.picks.every((k) => MISSIONS.some((m) => m.k === k))) return d;
     const y = new Date(Date.now() - 864e5).toLocaleDateString('en-CA');
-    const streak = d && d.day === y ? d.streak + 1 : 1;
+    const streak = d && d.day === day ? d.streak : d && d.day === y ? d.streak + 1 : 1;
     let h = 0;
     for (const ch of day) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     const picks = [];
     for (let i = 0; picks.length < 3; i++) { const m = MISSIONS[(h + i * 7) % MISSIONS.length].k; if (!picks.includes(m)) picks.push(m); }
-    return { day, streak, picks, prog: {}, done: {}, bonus: Math.min(100, streak * 20), paid: false };
+    return { day, streak, picks, prog: {}, done: {}, bonus: Math.min(100, streak * 20), paid: !!(d && d.day === day) };
   }
   const daily = loadDaily();
   function saveDaily() { try { localStorage.setItem('petri-daily', JSON.stringify(daily)); } catch (_) { /* ignore */ } }
+  // ---- skins (cool objects drawn on your cell) ----
+  const SKINS = [
+    { name: 'Classic', icon: '', price: 0 },
+    { name: 'Frog', icon: '\uD83D\uDC38', price: 60 },
+    { name: 'Pizza', icon: '\uD83C\uDF55', price: 100 },
+    { name: 'Alien', icon: '\uD83D\uDC7E', price: 150 },
+    { name: 'Pumpkin', icon: '\uD83C\uDF83', price: 200 },
+    { name: 'Octopus', icon: '\uD83D\uDC19', price: 250 },
+    { name: 'Cactus', icon: '\uD83C\uDF35', price: 300 },
+    { name: 'UFO', icon: '\uD83D\uDEF8', price: 400 },
+    { name: 'Unicorn', icon: '\uD83E\uDD84', price: 500 },
+    { name: 'Fire', icon: '\uD83D\uDD25', price: 650 },
+    { name: 'Skull', icon: '\uD83D\uDC80', price: 800 },
+    { name: 'Dragon', icon: '\uD83D\uDC09', price: 1000 },
+  ];
+  // Referral codes: code -> free coins (each code works once per device)
+  const CODES = { GLOOP50: 50, RUSH100: 100, SQUISH150: 150, FRIENDS250: 250, JACKPOT500: 500, ARCALION21: 5000 };
   const buzz = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* ignore */ } };
 
   let muted = false;
@@ -59,6 +76,7 @@
   let actx = null;
   const SFX = {
     pop: [[620, 0.05, 'sine', 0.05]],
+    coin: [[990, 0.05, 'square', 0.03], [1320, 0.08, 'square', 0.03]],
     power: [[520, 0.08, 'triangle', 0.08], [780, 0.12, 'triangle', 0.08]],
     hit: [[140, 0.25, 'sawtooth', 0.1]],
     dodge: [[660, 0.06, 'square', 0.04], [990, 0.1, 'square', 0.04]],
@@ -104,11 +122,10 @@
   let lastPos = { x: 2000, y: 2000, r: 18 };
   const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
   const joy = { touch: false, on: false, bx: 0, by: 0 }; // floating thumb joystick for phones
-  let walls = [];
-  let wasWarning = false;
+  let coinsList = [];
   let lastMass = 0;
   let lastPop = 0;
-  let dodges = 0;
+  let runCoins = 0;
   let shakeReq = false;
   const stats = loadStats();
 
@@ -147,7 +164,7 @@
 
   function showMenuStats() {
     const l = lvlOf(stats.xp);
-    $('menu-stats').textContent = stats.games ? 'Level ' + (l + 1) + ' ' + titleOf(l) + '  \u00B7  Best mass ' + stats.best : 'Beat the walls, dodge the trolls.';
+    $('menu-stats').textContent = stats.games ? 'Level ' + (l + 1) + ' ' + titleOf(l) + '  \u00B7  Best mass ' + stats.best : 'Collect coins, dodge the trolls.';
   }
   showMenuStats();
 
@@ -189,28 +206,75 @@
   }
   renderMissions();
 
-  let color = 0;
-  try { color = Number(localStorage.getItem('petri-color')) || 0; } catch (_) { /* ignore */ }
-  function renderSwatches() {
-    const unlocked = Math.min(PALETTE.length, 2 + lvlOf(stats.xp));
-    if (color >= unlocked) color = 0;
-    const box = $('swatches');
-    box.textContent = '';
-    PALETTE.forEach((c, i) => {
-      const el = document.createElement('i');
-      el.className = 'sw' + (i === color ? ' sel' : '') + (i >= unlocked ? ' lock' : '');
-      el.style.background = '#' + c.toString(16).padStart(6, '0');
-      el.title = i >= unlocked ? 'Unlocks at level ' + (i - 1) : 'Pick this colour';
-      el.addEventListener('click', () => {
-        if (i >= unlocked) return;
-        color = i;
-        try { localStorage.setItem('petri-color', String(i)); } catch (_) { /* ignore */ }
-        renderSwatches();
-      });
-      box.append(el);
+  // ---- coins, skins shop, referral codes, menu ----
+  function updateCoinsUI() {
+    $('coinbox').textContent = '\uD83E\uDE99 ' + stats.coins;
+    $('shop-coins').textContent = stats.coins;
+  }
+  function addCoins(n) { stats.coins += n; saveStats(stats); updateCoinsUI(); }
+  function shopNote(t, bad) { const n = $('shop-note'); n.textContent = t; n.classList.toggle('err', !!bad); }
+
+  function renderShop() {
+    const grid = $('skin-grid');
+    grid.textContent = '';
+    SKINS.forEach((sk, i) => {
+      const owned = stats.owned.includes(i);
+      const el = document.createElement('div');
+      el.className = 'skin' + (stats.skin === i ? ' sel' : '') + (owned ? '' : ' lock');
+      el.setAttribute('role', 'button');
+      el.tabIndex = 0;
+      const ic = document.createElement('div');
+      ic.className = 'sicon';
+      ic.textContent = sk.icon || '\u25CF';
+      const nm = document.createElement('div');
+      nm.className = 'sname';
+      nm.textContent = sk.name;
+      const pr = document.createElement('div');
+      pr.className = 'sprice';
+      pr.textContent = stats.skin === i ? 'Equipped' : owned ? 'Equip' : '\uD83E\uDE99 ' + sk.price;
+      el.append(ic, nm, pr);
+      const pick = () => {
+        if (owned) { stats.skin = i; shopNote(sk.name + ' equipped.'); }
+        else if (stats.coins >= sk.price) { stats.coins -= sk.price; stats.owned.push(i); stats.skin = i; sfx('power'); shopNote('Unlocked ' + sk.name + '!'); }
+        else { shopNote('Not enough coins yet. Collect more or use a code!', true); return; }
+        saveStats(stats);
+        renderShop();
+        updateCoinsUI();
+      };
+      el.addEventListener('click', pick);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(); });
+      grid.append(el);
     });
   }
-  renderSwatches();
+
+  function redeem() {
+    const code = $('code').value.trim().toUpperCase();
+    if (!code) return;
+    if (!Object.prototype.hasOwnProperty.call(CODES, code)) { shopNote('That code is not valid.', true); return; }
+    if (stats.codes.includes(code)) { shopNote('You already used this code on this device.', true); return; }
+    stats.codes.push(code);
+    addCoins(CODES[code]);
+    $('code').value = '';
+    sfx('power');
+    shopNote('Code accepted! +' + CODES[code] + ' coins');
+  }
+
+  const gmenu = $('gmenu');
+  const shop = $('shop');
+  const closeMenu = () => { gmenu.hidden = true; };
+  $('menubtn').addEventListener('click', () => { $('m-leave').hidden = !playing; gmenu.hidden = !gmenu.hidden; });
+  $('m-resume').addEventListener('click', closeMenu);
+  $('help').addEventListener('click', closeMenu);
+  $('m-leave').addEventListener('click', () => { closeMenu(); if (playing) { socket.disconnect(); socket.connect(); } });
+  function openShop() { closeMenu(); shopNote(''); shop.hidden = false; renderShop(); updateCoinsUI(); }
+  $('m-shop').addEventListener('click', openShop);
+  $('open-shop').addEventListener('click', openShop);
+  $('shop-close').addEventListener('click', () => { shop.hidden = true; });
+  $('redeem').addEventListener('click', redeem);
+  $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') redeem(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') { shop.hidden = true; closeMenu(); } });
+  renderShop();
+  updateCoinsUI();
 
   function join() {
     if (!socket.connected || playing) return;
@@ -219,19 +283,19 @@
     ents.clear();
     pellets = [];
     orbs = [];
-    walls = [];
-    dodges = 0;
+    coinsList = [];
+    runCoins = 0;
     lastMass = 0;
     prevOrbs = new Map();
     lvAtJoin = lvlOf(stats.xp);
-    socket.emit('join', { name, color });
+    socket.emit('join', { name, skin: stats.skin });
   }
 
   playBtn.addEventListener('click', join);
   // One tap to try again: no menu in the way ("one more go" is the whole point).
   const retry = () => { $('dead').hidden = true; join(); };
   $('again').addEventListener('click', retry);
-  addEventListener('keydown', (e) => { if (!$('dead').hidden && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); retry(); } });
+  addEventListener('keydown', (e) => { if (!$('dead').hidden && $('shop').hidden && $('gmenu').hidden && e.target.tagName !== 'INPUT' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); retry(); } });
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
 
   let toastTimer = 0;
@@ -260,8 +324,7 @@
     $('chips').hidden = true;
     $('dead').hidden = true;
     $('menu').hidden = false;
-    $('help').hidden = false;
-  });
+    });
 
   socket.on('full', (msg) => setNote(String(msg), true));
 
@@ -272,7 +335,6 @@
     nameInput.value = d.name;
     $('menu').hidden = true;
     $('dead').hidden = true;
-    $('help').hidden = true;
     $('hud').hidden = false;
     $('score').hidden = false;
     $('chips').hidden = false;
@@ -282,10 +344,10 @@
     playing = false;
     sfx('dead');
     buzz(220);
-    $('dead-by').textContent = (d.by === 'the Wall' ? 'Crushed by ' : 'Eaten by ') + d.by;
+    $('dead-by').textContent = 'Eaten by ' + d.by;
     $('dead-score').textContent = d.score;
     const oldLevel = lvAtJoin;
-    const gain = d.score + dodges * 15;
+    const gain = d.score;
     const newBest = d.score > stats.best;
     const gap = stats.best - d.score;
     $('dead-msg').textContent = newBest && stats.games ? 'New personal best!' : gap > 0 && gap <= Math.max(15, stats.best * 0.2) ? 'So close! Just ' + gap + ' short of your best.' : 'Your best: ' + Math.max(stats.best, d.score);
@@ -294,17 +356,18 @@
     stats.games++;
     saveStats(stats);
     const lv = lvlOf(stats.xp);
+    const bonusCoins = Math.floor(d.score / 20) + (lv > oldLevel ? 50 : 0);
+    addCoins(bonusCoins);
     const lo = xpFor(lv);
     const hi = xpFor(lv + 1);
     $('xpfill').style.width = Math.round(((stats.xp - lo) / (hi - lo)) * 100) + '%';
-    $('dead-level').textContent = (lv > oldLevel ? 'LEVEL UP! New colour unlocked! ' : '') + 'Level ' + (lv + 1) + ' ' + titleOf(lv) + '  \u00B7  +' + gain + ' XP  \u00B7  ' + (hi - stats.xp) + ' to next';
-    $('dead-dodge').textContent = dodges ? 'Wall dodges: ' + dodges : '';
+    $('dead-level').textContent = (lv > oldLevel ? 'LEVEL UP! +50 coins! ' : '') + 'Level ' + (lv + 1) + ' ' + titleOf(lv) + '  \u00B7  +' + gain + ' XP  \u00B7  ' + (hi - stats.xp) + ' to next';
+    $('dead-dodge').textContent = 'Coins earned this run: ' + (runCoins + bonusCoins) + ' \uD83E\uDE99';
     showMenuStats();
     renderMissions();
-    renderSwatches();
+    renderShop();
+    updateCoinsUI();
     $('combo').textContent = '';
-    $('warn').classList.remove('show');
-    wasWarning = false;
     $('hud').hidden = true;
     $('score').hidden = true;
     $('chips').hidden = true;
@@ -317,30 +380,25 @@
     if (d.t !== 4) bump('orbs', 1, 'add');
     buzz(d.t === 4 ? 120 : 30);
   });
-  socket.on('hit', () => { toast('Ouch! Lost mass'); sfx('hit'); buzz(150); shakeReq = true; });
-  socket.on('dodge', (d) => { dodges++; bump('dodge', 1, 'add'); if (d.close) bump('close', 1, 'add'); toast((d.close ? 'Close call! +' : 'Dodged! +') + d.bonus); sfx('dodge'); buzz(30); });
+  socket.on('coin', (d) => { addCoins(d.n); runCoins += d.n; bump('coins', d.n, 'add'); sfx('coin'); });
+  socket.on('ate', () => { bump('eat', 1, 'add'); buzz(25); });
 
   socket.on('state', (s) => {
     const seen = new Set();
-    for (const [id, x, y, r, c, name, fx] of s.p) {
+    for (const [id, x, y, r, c, name, fx, sk] of s.p) {
       seen.add(id);
       let e = ents.get(id);
       if (!e) {
-        e = { x, y, r, c, name, tx: x, ty: y, tr: r, dx: 0, dy: 0, fx: 0 };
+        e = { x, y, r, c, name, tx: x, ty: y, tr: r, dx: 0, dy: 0, fx: 0, skin: 0 };
         ents.set(id, e);
       }
       e.dx = x - e.tx; // movement since the last update, used for the speed trail
       e.dy = y - e.ty;
-      e.tx = x; e.ty = y; e.tr = r; e.fx = fx || 0;
+      e.tx = x; e.ty = y; e.tr = r; e.fx = fx || 0; e.skin = sk | 0;
     }
     for (const id of ents.keys()) if (!seen.has(id)) ents.delete(id);
     pellets = s.f;
-    walls = s.w || [];
-    const warning = walls.some((w) => w[6] > 0);
-    if (warning && !wasWarning) sfx('warn');
-    wasWarning = warning;
-    $('warn').classList.toggle('show', warning);
-    if (warning) $('warn').textContent = '\u26A0 Wall ' + s.wave + ' incoming! Find the green gap';
+    coinsList = s.co || [];
     const nowT = performance.now();
     if (s.you.m > lastMass && lastMass && nowT - lastPop > 90) { sfx('pop'); lastPop = nowT; }
     lastMass = s.you.m;
@@ -385,6 +443,7 @@
       this.g = this.add.graphics();
       this.labels = new Map();
       this.orbIcons = new Map();
+      this.skins = new Map();
       this.parts = [];
       this.sendAt = 0;
       const isTouch = (p) => p.wasTouch || (p.event && p.event.pointerType === 'touch');
@@ -461,29 +520,21 @@
 
       if (shakeReq) { shakeReq = false; this.cameras.main.shake(200, 0.012); }
 
-      // Wall waves: red walls with one gap. A flashing warning strip shows where the next one starts.
-      for (const [, ori, pos, th, gapC, gapW, warn, dir] of walls) {
-        const lo = gapC - gapW / 2;
-        const hi = gapC + gapW / 2;
-        const a = warn > 0 ? (dir > 0 ? 0 : WORLD - 50) : pos;
-        const t = warn > 0 ? 50 : th;
-        const solid = ori === 0 ? [[0, a, lo, t], [hi, a, WORLD - hi, t]] : [[a, 0, t, lo], [a, hi, t, WORLD - hi]];
-        const hole = ori === 0 ? [lo, a, gapW, t] : [a, lo, t, gapW];
-        g.fillStyle(0xe5484d, warn > 0 ? 0.3 + 0.25 * Math.sin(time / 90) : 0.95);
-        for (const [x, y, w, h] of solid) g.fillRect(sx(x), sy(y), w * sc, h * sc);
-        if (warn > 0) {
-          g.fillStyle(0x2bb673, 0.5);
-          g.fillRect(sx(hole[0]), sy(hole[1]), hole[2] * sc, hole[3] * sc);
-        } else {
-          g.lineStyle(Math.max(2, 3 * sc), 0x7a1d21, 1);
-          for (const [x, y, w, h] of solid) g.strokeRect(sx(x), sy(y), w * sc, h * sc);
-        }
-      }
-
       // Pellets
       for (const [x, y, c] of pellets) {
         g.fillStyle(PALETTE[c], 1);
         g.fillCircle(sx(x), sy(y), 5 * sc + 1);
+      }
+
+      // Gold coins
+      for (const [x, y] of coinsList) {
+        const wob = 1 + 0.12 * Math.sin(time / 160 + x);
+        g.fillStyle(0xffc43d, 1);
+        g.fillCircle(sx(x), sy(y), 9 * sc * wob + 1);
+        g.lineStyle(2, 0xb07a00, 1);
+        g.strokeCircle(sx(x), sy(y), 9 * sc * wob + 1);
+        g.fillStyle(0xfff0a8, 0.9);
+        g.fillCircle(sx(x) - 2 * sc, sy(y) - 2 * sc, 3 * sc + 0.5);
       }
 
       // Power-up orbs: a soft pulsing glow, a solid core and an icon
@@ -548,12 +599,25 @@
           t = this.add.text(0, 0, e.name, { fontFamily: '"Avenir Next","Trebuchet MS",sans-serif', fontSize: '18px', fontStyle: 'bold', color: '#ffffff', stroke: '#17323a', strokeThickness: 4 }).setOrigin(0.5).setDepth(10);
           this.labels.set(id, t);
         }
+        if (e.skin && SKINS[e.skin]) { // skin: a big emoji object drawn on the cell
+          let st = this.skins.get(id);
+          if (!st || st.getData('k') !== e.skin) {
+            if (st) st.destroy();
+            st = this.add.text(0, 0, SKINS[e.skin].icon, { fontSize: '48px' }).setOrigin(0.5).setDepth(8).setData('k', e.skin);
+            this.skins.set(id, st);
+          }
+          st.setPosition(px, py).setScale(Math.max(0.15, r / 32));
+        }
         t.setVisible(r > 9);
-        t.setPosition(px, py);
+        t.setPosition(px, py + (e.skin ? r * 0.72 : 0));
         t.setScale(Math.max(0.5, Math.min(2.2, r / 30)));
       }
       for (const [id, t] of this.labels) {
         if (!liveLabels.has(id)) { t.destroy(); this.labels.delete(id); }
+      }
+      for (const [id, t] of this.skins) {
+        const en = ents.get(id);
+        if (!en || !en.skin) { t.destroy(); this.skins.delete(id); }
       }
 
       // Particles

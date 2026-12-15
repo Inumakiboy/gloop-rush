@@ -19,7 +19,8 @@
     'Move your mouse (or drag a finger) to steer. Eat the dots to grow.',
     'Swallow cells that are clearly smaller than you.',
     'Run from bigger cells. They will swallow you!',
-    'Glowing orbs give powers: speed, shield, magnet and a mass boost.',
+    'Orbs give powers. Beware: a flickering orb with a pink ring is a fake troll orb! The rare gold star is a jackpot.',
+    'Collect gold coins, then spend them on skins in the Menu. Referral codes give free coins.',
   ];
   const YOU = '#1b9aaa';
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -79,7 +80,7 @@
       ctx.font = '800 22px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('!', x, y - 24);
-    } else {
+    } else if (i === 3) {
       const items = [['\u26A1', '#ffc43d', 'Speed'], ['\uD83D\uDEE1\uFE0F', '#3a86ff', 'Shield'], ['\uD83E\uDDF2', '#c04cfd', 'Magnet'], ['\uD83D\uDC8E', '#2bb673', 'Feast']];
       items.forEach(([icon, col, label], k) => {
         const x = 50 + k * 73;
@@ -93,6 +94,19 @@
         ctx.fillStyle = css('--ink'); ctx.font = '700 12px sans-serif';
         ctx.fillText(label, x, y + 44);
       });
+    } else {
+      const x = 40 + t * 220;
+      let got = 0;
+      for (const [cx, cy] of [[110, 70], [150, 100], [190, 75], [230, 95]]) {
+        if (x >= cx) got++;
+        else { ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fillStyle = '#ffc43d'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#b07a00'; ctx.stroke(); }
+      }
+      blob(x, y, 18, YOU);
+      ctx.font = '20px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('\uD83D\uDC38', x, y + 1);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = css('--ink'); ctx.font = '800 16px sans-serif';
+      ctx.fillText('Coins: ' + got, 270, 28);
     }
   }
 

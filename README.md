@@ -4,24 +4,14 @@ A real-time multiplayer cell-eating arena (.io style). Phaser 3 client, Node.js 
 
 Eat pellets to grow, swallow smaller cells, avoid bigger ones. Bots fill the arena when few people are online.
 
-## Newest: hooks that bring people back
+## What's in Gloop Rush
 
-- **New name: Gloop Rush.**
-- **Daily challenges:** 3 new goals every day (dodge walls, close calls, combos, orbs, mass). Each gives 100 XP, and finishing all three gives 200 more.
-- **Streak:** playing on consecutive days builds a streak with a growing XP bonus (up to 100).
-- **Colours to unlock:** each level unlocks a new cell colour in the menu.
-- **Golden jackpot orb:** a rare star orb gives +60 mass. It's rare on purpose, because surprise rewards make people say "just one more."
-
-## Harder + more addictive + phone friendly (previous version)
-
-- **Wall waves:** every 10-20 seconds a red wall sweeps across the arena with one gap. A flashing warning shows where it starts and the gap is green. Touching a wall costs 35% of your mass, and small cells (30 mass or less) are crushed. Waves get faster with smaller gaps, and from wave 6 two walls come at once.
-- **Close calls:** passing through the gap earns bonus mass, with a bigger bonus for a near miss.
-- **Combos:** eat again within about a second to build a combo. Every 10th pellet gives extra mass.
-- **Troll orbs:** about 1 in 8 orbs is a fake Feast. It has a pink ring and flickers, and it takes 20% of your mass.
-- **Levels and best score:** XP is saved on the device. The death screen shows your best score, a "So close!" message when you nearly beat it, and a level bar.
-- **One-tap retry:** Enter, Space or the button restarts instantly, with no menu.
-- **Sound and vibration:** small sound effects (Sound button toggles them) and phone vibration on hits.
-- **Phone controls:** touch anywhere and drag to steer with a floating joystick.
+- **Coins:** gold coins lie around the arena. You also get 3 coins for eating a cell, 25 from a golden jackpot orb, and a bonus after every run.
+- **Skins:** spend coins on cool objects (frog, pizza, alien, UFO, dragon and more) in the Menu. Everyone sees your skin.
+- **Referral codes:** type a code in the Skins window for free coins. Each code works once per device. The list is at the top of `public/game.js` (`CODES`).
+- **Menu button:** the Menu button (top left) has Resume, Skins & coins, How to play, Dark mode, Sound and Leave game.
+- **Daily challenges, streaks, levels, combos, troll orbs and the golden jackpot orb** are still here.
+- **Phone controls:** touch anywhere and drag to steer.
 
 ## Play on your phone (same Wi-Fi)
 
