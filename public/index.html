@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#14252b">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>Gloop Rush</title>
+<script>
+  // Pick the saved theme (or the computer's setting) before the page paints, to avoid a flash.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('petri-theme'); } catch (e) {}
+    if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+<style>
+  :root {
+    --dish: #eef4f0;
+    --card: #ffffff;
+    --ink: #17323a;
+    --ink-soft: #4c6b73;
+    --edge: #17323a;
+    --line: #c9d9d0;
+    --veil: rgba(238, 244, 240, 0.82);
+    --hud: rgba(255, 255, 255, 0.88);
+    --go: #1b9aaa;
+    --go-press: #147a87;
+    --go-text: #ffffff;
+    --font: "Avenir Next", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --dish: #14252b;
+    --card: #1c3139;
+    --ink: #e8f1ee;
+    --ink-soft: #9bb4b8;
+    --edge: #050b0d;
+    --line: #2d474f;
+    --veil: rgba(8, 16, 19, 0.8);
+    --hud: rgba(28, 49, 57, 0.9);
+    --go: #34c0d1;
+    --go-press: #5ad0de;
+    --go-text: #062228;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--dish); font-family: var(--font); color: var(--ink); touch-action: none; -webkit-user-select: none; user-select: none; }
+  #game { position: fixed; inset: 0; }
+  #game canvas { display: block; }
+
+  .panel { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--veil); backdrop-filter: blur(6px); }
+  .panel[hidden] { display: none; }
+  #how { z-index: 15; }
+  .card { width: min(380px, 100%); background: var(--card); border: 2px solid var(--edge); border-radius: 18px; padding: 28px 26px 24px; box-shadow: 6px 6px 0 var(--edge); }
+  h1 { margin: 0 0 6px; font-size: 56px; line-height: 1; letter-spacing: -0.03em; font-weight: 800; }
+  h2 { margin: 0 0 12px; font-size: 28px; letter-spacing: -0.02em; }
+  .lede { margin: 0 0 22px; color: var(--ink-soft); font-size: 16px; line-height: 1.45; }
+  label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 700; }
+  input[type=text] { width: 100%; padding: 12px 14px; font: inherit; font-size: 18px; color: var(--ink); background: var(--dish); border: 2px solid var(--line); border-radius: 12px; outline: none; -webkit-user-select: text; user-select: text; }
+  input[type=text]:focus-visible { border-color: var(--go); }
+  button { width: 100%; margin-top: 14px; padding: 14px; font: inherit; font-size: 18px; font-weight: 800; color: var(--go-text); background: var(--go); border: 2px solid var(--edge); border-radius: 12px; cursor: pointer; }
+  button:hover { background: var(--go-press); }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .note { margin: 12px 0 0; min-height: 20px; font-size: 14px; color: var(--ink-soft); }
+  .note.err { color: #e5484d; }
+  #dead h2 { font-size: 30px; margin-bottom: 6px; }
+  #dead .lede { margin-bottom: 8px; }
+  #dead .big { font-size: 44px; font-weight: 800; margin: 0 0 4px; }
+
+  /* top-left buttons */
+  #tools { position: fixed; z-index: 20; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); display: flex; gap: 8px; }
+  #tools[hidden], #tools button[hidden] { display: none; }
+  button.tool { width: auto; margin: 0; padding: 8px 12px; font-size: 14px; font-weight: 700; color: var(--ink); background: var(--card); border: 2px solid var(--edge); border-radius: 999px; }
+  button.tool:hover { background: var(--dish); }
+
+  /* how to play */
+  #how-canvas { display: block; width: 100%; height: auto; margin-bottom: 14px; border: 2px solid var(--line); border-radius: 12px; }
+  #how .lede { min-height: 70px; margin-bottom: 10px; }
+  #how-dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 4px; }
+  #how-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+  #how-dots i.on { background: var(--go); }
+
+  /* in-game */
+  #hud { position: fixed; z-index: 5; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 190px; padding: 10px 12px; background: var(--hud); border: 2px solid var(--edge); border-radius: 14px; font-size: 14px; pointer-events: none; }
+  #hud[hidden] { display: none; }
+  #hud h3 { margin: 0 0 6px; font-size: 14px; font-weight: 800; }
+  #board { margin: 0; padding: 0; list-style: none; }
+  #board li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  #board li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #board li.me { font-weight: 800; }
+  #score { position: fixed; z-index: 5; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); font-size: 15px; font-weight: 700; pointer-events: none; }
+  #score[hidden] { display: none; }
+  #score b { font-size: 26px; }
+  #chips { position: fixed; z-index: 5; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; pointer-events: none; }
+  #chips span { padding: 6px 12px; font-size: 14px; font-weight: 800; color: #17323a; border: 2px solid var(--edge); border-radius: 999px; }
+  #chips[hidden], #chips span[hidden] { display: none; }
+  #toast { position: fixed; z-index: 6; left: 50%; top: 18%; transform: translate(-50%, 8px); padding: 10px 18px; font-size: 20px; font-weight: 800; color: var(--ink); background: var(--card); border: 2px solid var(--edge); border-radius: 999px; opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #combo { position: fixed; z-index: 6; left: 50%; top: max(56px, calc(env(safe-area-inset-top) + 44px)); transform: translateX(-50%); font-size: 26px; font-weight: 800; color: #ffb000; text-shadow: 0 2px 0 var(--edge); pointer-events: none; }
+  #warn { position: fixed; z-index: 6; left: 50%; top: 20%; transform: translateX(-50%); padding: 8px 16px; font-size: 16px; font-weight: 800; color: #fff; background: #e5484d; border: 2px solid var(--edge); border-radius: 999px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+  #warn.show { opacity: 1; }
+  .panel { overflow: auto; }
+  #swatches { margin: 12px 0 0; text-align: center; }
+  .sw { display: inline-block; width: 26px; height: 26px; margin: 3px; border: 2px solid var(--edge); border-radius: 50%; cursor: pointer; }
+  .sw.sel { outline: 3px solid var(--go); outline-offset: 1px; }
+  .sw.lock { opacity: 0.22; cursor: default; }
+  #missions { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--line); line-height: 1.6; }
+  #missions .mhead { font-weight: 800; color: var(--ink); }
+  #xpbar { height: 12px; margin: 6px 0 6px; background: var(--dish); border: 2px solid var(--edge); border-radius: 999px; overflow: hidden; }
+  #xpfill { display: block; height: 100%; width: 0; background: var(--go); transition: width 0.6s; }
+  .small { margin: 4px 0; font-size: 14px; color: var(--ink-soft); }
+  #dead-msg { margin: 0 0 8px; font-size: 18px; font-weight: 800; }
+  @media (max-width: 520px) { #hud { width: 150px; font-size: 12px; } h1 { font-size: 46px; } #tools { flex-wrap: wrap; width: 60%; top: auto; bottom: max(12px, env(safe-area-inset-bottom)); } #score { bottom: 60px; } }
+  @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="tools">
+  <button id="theme" class="tool" type="button">Dark mode</button>
+  <button id="help" class="tool" type="button">How to play</button>
+  <button id="mute" class="tool" type="button">Sound on</button>
+</div>
+
+<div id="hud" hidden>
+  <h3>Largest cells</h3>
+  <ol id="board"></ol>
+</div>
+<div id="score" hidden>Mass <b id="mass">20</b> &nbsp;&middot;&nbsp; <span id="online">1</span> online</div>
+<div id="chips">
+  <span hidden style="background:#ffc43d"></span>
+  <span hidden style="background:#6ea8ff"></span>
+  <span hidden style="background:#dd8cff"></span>
+</div>
+<div id="combo"></div>
+<div id="warn" role="status"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="menu" class="panel">
+  <div class="card">
+    <h1>Gloop Rush</h1>
+    <p class="lede">Eat pellets to grow. Swallow smaller cells. Stay away from bigger ones.</p>
+    <label for="name">Your name</label>
+    <input id="name" type="text" maxlength="16" autocomplete="off" placeholder="Pick a name">
+    <div id="swatches"></div>
+    <button id="play" disabled>Connecting&hellip;</button>
+    <p id="menu-note" class="note">Steer with your mouse, or drag a finger.</p>
+    <p id="menu-stats" class="small"></p>
+    <div id="missions" class="small"></div>
+  </div>
+</div>
+
+<div id="dead" class="panel" hidden>
+  <div class="card">
+    <h2 id="dead-by">You were eaten</h2>
+    <p class="big" id="dead-score">0</p>
+    <p class="lede" style="margin-bottom:4px">Your mass when it ended.</p>
+    <p id="dead-msg"></p>
+    <div id="xpbar"><i id="xpfill"></i></div>
+    <p id="dead-level" class="small"></p>
+    <p id="dead-dodge" class="small"></p>
+    <button id="again">Try again (Enter)</button>
+  </div>
+</div>
+
+<div id="how" class="panel" hidden role="dialog" aria-modal="true" aria-labelledby="how-title">
+  <div class="card">
+    <h2 id="how-title">How to play</h2>
+    <canvas id="how-canvas" width="320" height="170" aria-hidden="true"></canvas>
+    <p id="how-caption" class="lede"></p>
+    <div id="how-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <button id="how-close">Got it, let's play</button>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/vendor/phaser.min.js"></script>
+<script src="/howto.js"></script>
+<script src="/game.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "Gloop Rush",
+  "short_name": "Gloop Rush",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#14252b",
+  "theme_color": "#14252b",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
