@@ -1,0 +1,3 @@
+# Words that are not allowed inside player names, one per line, lowercase.
+# Matching ignores spaces, punctuation and simple number swaps (0=o, 1=i, 3=e, 4=a, 5=s).
+# Add your own list here before opening the game to the public.
