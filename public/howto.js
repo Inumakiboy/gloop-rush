@@ -20,7 +20,7 @@
     'Swallow cells that are clearly smaller than you.',
     'Run from bigger cells. They will swallow you!',
     'Orbs give powers. Beware: a flickering orb with a pink ring is a fake troll orb! The rare gold star is a jackpot.',
-    'Collect gold coins, then spend them on skins in the Menu. Referral codes give free coins.',
+    'Pick Bots to earn coins (gold coins, eating cells, every run) and spend them on animated skins. Pick Friends to show your skins off. Referral codes give free coins.',
   ];
   const YOU = '#1b9aaa';
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();

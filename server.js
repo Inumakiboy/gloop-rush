@@ -35,7 +35,7 @@ const SPAWN_SAFE_MS = 3000; // new cells cannot be hurt by walls for a moment
 const COMBO_MS = 1300; // eat again within this time to keep a combo going
 
 const radiusOf = (m) => 4 * Math.sqrt(m);
-const speedOf = (m) => Math.max(90, 300 * Math.pow(m / START_MASS, -0.25));
+const speedOf = (m) => Math.max(95, 250 * Math.pow(m / START_MASS, -0.22)); // a gentler start so small cells are easy to steer
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const r1 = (n) => Math.round(n * 10) / 10;
@@ -56,6 +56,8 @@ function loadList(file) {
 }
 const BLOCKED = loadList('blocklist.txt');
 const RESERVED = ['admin', 'moderator', 'official', 'server'];
+const BOSS_NAME = 'arc'; // only the boss may use this name
+const BOSS_CODE = 'arcalion21';
 
 function flatten(s) {
   return s
@@ -66,6 +68,17 @@ function flatten(s) {
     .replace(/4/g, 'a')
     .replace(/5/g, 's')
     .replace(/[^a-z]/g, '');
+}
+
+// True when the typed name is "ARC" in disguise (capitals, spaces, dots, 4rc, accents, look-alike letters).
+function isBossName(raw) {
+  const s = String(raw == null ? '' : raw)
+    .normalize('NFKC')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0430\u0410]/g, 'a')
+    .replace(/[\u0441\u0421]/g, 'c');
+  return flatten(s) === BOSS_NAME;
 }
 
 function cleanName(raw) {
@@ -82,44 +95,60 @@ function cleanName(raw) {
 }
 
 // ---------------------------------------------------------------------------
-// World state
+// Rooms
+//   Bots room    : a private solo arena per player, full of bots. Gold coins and coin rewards live here.
+//   Friends room : one shared arena for every player who picks "Friends" (bots still fill the empty space).
 // ---------------------------------------------------------------------------
 let nextId = 1;
-const players = new Map(); // id -> player (alive only)
-const pellets = new Map(); // id -> { id, x, y, c }
-let leaderboard = [];
-const powerups = new Map(); // id -> { id, x, y, t }   t: 0 speed, 1 shield, 2 magnet, 3 feast
+const rooms = new Set();
 
 const BOT_NAMES = ['Amoeba', 'Blob', 'Nucleus', 'Spore', 'Plasmid', 'Microbe', 'Gloop', 'Mito', 'Cilia', 'Vacuole', 'Zygote', 'Paramecium'];
 
-function spawnPellet() {
-  const id = nextId++;
-  pellets.set(id, { id, x: rnd(20, WORLD - 20), y: rnd(20, WORLD - 20), c: (Math.random() * COLOR_COUNT) | 0 });
+function makeRoom(solo) {
+  const room = {
+    solo,
+    earn: solo, // coins can only be earned in the bots room
+    world: solo ? 3000 : WORLD,
+    pelletTarget: solo ? 300 : PELLET_TARGET,
+    coinTarget: solo ? 45 : 0,
+    popTarget: TARGET_POP,
+    players: new Map(), // id -> player (alive only)
+    pellets: new Map(),
+    powerups: new Map(), // t: 0 speed, 1 shield, 2 magnet, 3 feast, 4 troll, 5 jackpot
+    coins: new Map(),
+    leaderboard: [],
+  };
+  for (let i = 0; i < room.pelletTarget; i++) spawnPellet(room);
+  for (let i = 0; i < 3; i++) spawnPowerup(room);
+  for (let i = 0; i < room.coinTarget; i++) spawnCoin(room);
+  rooms.add(room);
+  return room;
 }
-for (let i = 0; i < PELLET_TARGET; i++) spawnPellet();
 
-function spawnPowerup() {
+function spawnPellet(room) {
   const id = nextId++;
-  powerups.set(id, { id, x: rnd(300, WORLD - 300), y: rnd(300, WORLD - 300), t: Math.random() < TROLL_P ? 4 : Math.random() < 0.04 ? 5 : (Math.random() * 4) | 0 }); // 5 = rare golden jackpot
+  room.pellets.set(id, { id, x: rnd(20, room.world - 20), y: rnd(20, room.world - 20), c: (Math.random() * COLOR_COUNT) | 0 });
 }
-for (let i = 0; i < 3; i++) spawnPowerup();
 
-const coins = new Map(); // id -> { id, x, y }
-function spawnCoin() {
+function spawnPowerup(room) {
   const id = nextId++;
-  coins.set(id, { id, x: rnd(30, WORLD - 30), y: rnd(30, WORLD - 30) });
+  room.powerups.set(id, { id, x: rnd(300, room.world - 300), y: rnd(300, room.world - 300), t: Math.random() < TROLL_P ? 4 : Math.random() < 0.04 ? 5 : (Math.random() * 4) | 0 }); // 5 = rare golden jackpot
 }
-for (let i = 0; i < COIN_TARGET; i++) spawnCoin();
 
-function pickSpawn() {
+function spawnCoin(room) {
+  const id = nextId++;
+  room.coins.set(id, { id, x: rnd(30, room.world - 30), y: rnd(30, room.world - 30) });
+}
+
+function pickSpawn(room) {
   // Try a few random spots and keep the one furthest from everyone else.
-  let best = { x: WORLD / 2, y: WORLD / 2 };
+  let best = { x: room.world / 2, y: room.world / 2 };
   let bestD = -1;
   for (let i = 0; i < 12; i++) {
-    const x = rnd(200, WORLD - 200);
-    const y = rnd(200, WORLD - 200);
+    const x = rnd(200, room.world - 200);
+    const y = rnd(200, room.world - 200);
     let nearest = Infinity;
-    for (const p of players.values()) nearest = Math.min(nearest, Math.hypot(p.x - x, p.y - y));
+    for (const p of room.players.values()) nearest = Math.min(nearest, Math.hypot(p.x - x, p.y - y));
     if (nearest > bestD) {
       bestD = nearest;
       best = { x, y };
@@ -128,16 +157,19 @@ function pickSpawn() {
   return best;
 }
 
-function createPlayer(name, socket, bot) {
-  const spawn = pickSpawn();
+function createPlayer(room, name, socket, bot) {
+  const spawn = pickSpawn(room);
   const p = {
     id: nextId++,
+    room,
     name,
     x: spawn.x,
     y: spawn.y,
     m: START_MASS,
     dx: 0,
     dy: 0,
+    vx: 0, // actual velocity: it eases towards the wanted direction so turning feels smooth
+    vy: 0,
     color: (Math.random() * COLOR_COUNT) | 0,
     socket,
     bot,
@@ -150,32 +182,38 @@ function createPlayer(name, socket, bot) {
     skin: 0,
     hurtUntil: Date.now() + SPAWN_SAFE_MS,
   };
-  players.set(p.id, p);
+  room.players.set(p.id, p);
   return p;
+}
+
+function roomHumans(room) {
+  let n = 0;
+  for (const p of room.players.values()) if (!p.bot) n++;
+  return n;
 }
 
 function humans() {
   let n = 0;
-  for (const p of players.values()) if (!p.bot) n++;
+  for (const room of rooms) n += roomHumans(room);
   return n;
 }
 
-function kill(victim, killer) {
+function kill(room, victim, killer) {
   victim.alive = false;
-  players.delete(victim.id);
+  room.players.delete(victim.id);
   if (victim.socket) {
     victim.socket.data.player = null;
     victim.socket.emit('dead', { by: killer.name, score: Math.round(victim.m) });
   }
 }
 
-function applyPower(p, type) {
+function applyPower(room, p, type) {
   const now = Date.now();
   if (type === 0) p.fx.speed = now + SPEED_MS;
   else if (type === 1) p.fx.shield = now + SHIELD_MS;
   else if (type === 2) p.fx.magnet = now + MAGNET_MS;
   else if (type === 3) p.m += FEAST_MASS;
-  else if (type === 5) { p.m += 60; if (p.socket) p.socket.emit('coin', { n: 25 }); } // golden jackpot
+  else if (type === 5) { p.m += 60; if (p.socket && room.earn) p.socket.emit('coin', { n: 25 }); } // golden jackpot
   else { p.m = Math.max(START_MASS, p.m * 0.8); p.combo = 0; } // troll orb
   if (p.socket) p.socket.emit('power', { t: type });
 }
@@ -183,7 +221,7 @@ function applyPower(p, type) {
 // ---------------------------------------------------------------------------
 // Bots (so the arena never feels empty)
 // ---------------------------------------------------------------------------
-function botThink(p, list) {
+function botThink(room, p, list) {
   if (--p.think > 0) return;
   p.think = 6 + ((Math.random() * 6) | 0);
   const r = radiusOf(p.m);
@@ -210,7 +248,7 @@ function botThink(p, list) {
     ty = p.y - (threat.y - p.y);
   } else if (tx === null) {
     let bd = Infinity;
-    for (const f of pellets.values()) {
+    for (const f of room.pellets.values()) {
       const d = (f.x - p.x) ** 2 + (f.y - p.y) ** 2;
       if (d < bd) {
         bd = d;
@@ -220,8 +258,8 @@ function botThink(p, list) {
     }
   }
   if (tx === null) {
-    tx = WORLD / 2;
-    ty = WORLD / 2;
+    tx = room.world / 2;
+    ty = room.world / 2;
   }
   const vx = tx - p.x;
   const vy = ty - p.y;
@@ -230,20 +268,20 @@ function botThink(p, list) {
   p.dy = vy / m;
 }
 
-function maintainPopulation() {
-  if (powerups.size < POWERUP_TARGET && Math.random() < 0.6) spawnPowerup();
-  const humanCount = humans();
-  const bots = [...players.values()].filter((p) => p.bot);
-  const want = Math.max(0, TARGET_POP - humanCount);
+function maintainPopulation(room) {
+  if (room.powerups.size < POWERUP_TARGET && Math.random() < 0.6) spawnPowerup(room);
+  const humanCount = roomHumans(room);
+  const bots = [...room.players.values()].filter((p) => p.bot);
+  const want = Math.max(0, room.popTarget - humanCount);
   for (let i = bots.length; i < want; i++) {
-    createPlayer(BOT_NAMES[(Math.random() * BOT_NAMES.length) | 0], null, true);
+    createPlayer(room, BOT_NAMES[(Math.random() * BOT_NAMES.length) | 0], null, true);
   }
   if (bots.length > want) {
     bots.sort((a, b) => a.m - b.m);
-    for (let i = 0; i < bots.length - want; i++) players.delete(bots[i].id);
+    for (let i = 0; i < bots.length - want; i++) room.players.delete(bots[i].id);
   }
   const now = Date.now();
-  for (const p of players.values()) {
+  for (const p of room.players.values()) {
     if (!p.bot && now - p.lastInput > IDLE_KICK_MS) p.socket.disconnect(true);
   }
 }
@@ -251,21 +289,25 @@ function maintainPopulation() {
 // ---------------------------------------------------------------------------
 // Simulation
 // ---------------------------------------------------------------------------
-function step() {
-  const list = [...players.values()];
+function step(room) {
+  const list = [...room.players.values()];
   const now = Date.now();
+  const world = room.world;
 
   for (const p of list) {
-    if (p.bot) botThink(p, list);
+    if (p.bot) botThink(room, p, list);
     const r = radiusOf(p.m);
     const sp = speedOf(p.m) * (now < p.fx.speed ? 1.6 : 1);
-    p.x = clamp(p.x + p.dx * sp * DT, r, WORLD - r);
-    p.y = clamp(p.y + p.dy * sp * DT, r, WORLD - r);
+    const ease = 1 - Math.exp(-DT * 7); // about 0.14 s to reach the wanted speed: smooth starts, stops and turns
+    p.vx += (p.dx * sp - p.vx) * ease;
+    p.vy += (p.dy * sp - p.vy) * ease;
+    p.x = clamp(p.x + p.vx * DT, r, world - r);
+    p.y = clamp(p.y + p.vy * DT, r, world - r);
     if (p.m > START_MASS) p.m = Math.max(START_MASS, p.m * (1 - 0.004 * DT)); // slow decay keeps giants in check
 
     const reach = radiusOf(p.m) + 4;
     const magnet = now < p.fx.magnet;
-    for (const f of pellets.values()) {
+    for (const f of room.pellets.values()) {
       let ddx = f.x - p.x;
       let ddy = f.y - p.y;
       let d2 = ddx * ddx + ddy * ddy;
@@ -280,23 +322,23 @@ function step() {
         d2 = ddx * ddx + ddy * ddy;
       }
       if (d2 < reach * reach) {
-        pellets.delete(f.id);
+        room.pellets.delete(f.id);
         p.combo = now < p.comboUntil ? p.combo + 1 : 1;
         p.comboUntil = now + COMBO_MS;
         p.m += 1 + (p.combo % 10 === 0 ? 3 : 0); // every 10th pellet in a combo is worth extra
       }
     }
 
-    for (const u of powerups.values()) {
+    for (const u of room.powerups.values()) {
       if (Math.hypot(u.x - p.x, u.y - p.y) < radiusOf(p.m) + 16) {
-        powerups.delete(u.id);
-        applyPower(p, u.t);
+        room.powerups.delete(u.id);
+        applyPower(room, p, u.t);
       }
     }
 
-    for (const c of coins.values()) {
+    for (const c of room.coins.values()) {
       if (Math.hypot(c.x - p.x, c.y - p.y) < radiusOf(p.m) + 12) {
-        coins.delete(c.id);
+        room.coins.delete(c.id);
         if (p.socket) p.socket.emit('coin', { n: 1 });
       }
     }
@@ -317,26 +359,29 @@ function step() {
         big.m += small.m * 0.85;
         big.combo = (now < big.comboUntil ? big.combo : 0) + 5;
         big.comboUntil = now + COMBO_MS;
-        if (big.socket) { big.socket.emit('coin', { n: 3 }); big.socket.emit('ate', {}); }
-        kill(small, big);
+        if (big.socket) {
+          if (room.earn) big.socket.emit('coin', { n: 3 });
+          big.socket.emit('ate', {});
+        }
+        kill(room, small, big);
       }
     }
   }
 
-  while (pellets.size < PELLET_TARGET) spawnPellet();
-  while (coins.size < COIN_TARGET) spawnCoin();
+  while (room.pellets.size < room.pelletTarget) spawnPellet(room);
+  while (room.coins.size < room.coinTarget) spawnCoin(room);
 }
 
-function broadcast(tick) {
-  const all = [...players.values()];
+function broadcast(room, tick) {
+  const all = [...room.players.values()];
   if (tick % 15 === 0) {
-    leaderboard = all
+    room.leaderboard = all
       .slice()
       .sort((a, b) => b.m - a.m)
       .slice(0, 8)
       .map((p) => [p.name, Math.round(p.m), p.id]);
   }
-  const online = humans();
+  const online = roomHumans(room);
   const now = Date.now();
   for (const p of all) {
     if (p.bot) continue;
@@ -349,26 +394,33 @@ function broadcast(tick) {
       }
     }
     const fs_ = [];
-    for (const f of pellets.values()) {
+    for (const f of room.pellets.values()) {
       if (Math.abs(f.x - p.x) < VIEW_HALF_W && Math.abs(f.y - p.y) < VIEW_HALF_H) fs_.push([Math.round(f.x), Math.round(f.y), f.c]);
     }
     const us = [];
-    for (const u of powerups.values()) {
+    for (const u of room.powerups.values()) {
       if (Math.abs(u.x - p.x) < VIEW_HALF_W && Math.abs(u.y - p.y) < VIEW_HALF_H) us.push([u.id, Math.round(u.x), Math.round(u.y), u.t]);
     }
     const cs = [];
-    for (const c of coins.values()) if (Math.abs(c.x - p.x) < VIEW_HALF_W && Math.abs(c.y - p.y) < VIEW_HALF_H) cs.push([Math.round(c.x), Math.round(c.y)]);
+    for (const c of room.coins.values()) if (Math.abs(c.x - p.x) < VIEW_HALF_W && Math.abs(c.y - p.y) < VIEW_HALF_H) cs.push([Math.round(c.x), Math.round(c.y)]);
     const fx = [Math.max(0, p.fx.speed - now), Math.max(0, p.fx.shield - now), Math.max(0, p.fx.magnet - now)];
-    p.socket.volatile.emit('state', { you: { id: p.id, m: Math.round(p.m), fx, cb: now < p.comboUntil ? p.combo : 0 }, p: ps, f: fs_, u: us, co: cs, lb: leaderboard, n: online });
+    p.socket.volatile.emit('state', { you: { id: p.id, m: Math.round(p.m), fx, cb: now < p.comboUntil ? p.combo : 0 }, p: ps, f: fs_, u: us, co: cs, lb: room.leaderboard, n: online });
   }
 }
+
+const friendsRoom = makeRoom(false);
 
 let tickCount = 0;
 setInterval(() => {
   tickCount++;
-  step();
-  if (tickCount % TICK === 0) maintainPopulation();
-  broadcast(tickCount);
+  for (const room of rooms) {
+    step(room);
+    if (tickCount % TICK === 0) {
+      maintainPopulation(room);
+      if (room.solo && roomHumans(room) === 0) rooms.delete(room); // nobody left in this solo arena
+    }
+    broadcast(room, tickCount);
+  }
 }, 1000 / TICK);
 
 // ---------------------------------------------------------------------------
@@ -401,6 +453,7 @@ io.on('connection', (socket) => {
   let windowStart = Date.now();
   let count = 0;
   let lastJoin = 0;
+  let wrongCodes = 0;
   const allow = () => {
     const now = Date.now();
     if (now - windowStart > 1000) {
@@ -414,19 +467,35 @@ io.on('connection', (socket) => {
     if (!allow() || socket.data.player) return;
     const now = Date.now();
     if (now - lastJoin < 1500) return;
+
+    // The name ARC belongs to the boss: everyone, even the boss, has to give the code.
+    if (isBossName(data && data.name)) {
+      const code = String((data && data.code) || '').trim().toLowerCase();
+      if (!code) {
+        socket.emit('bosscheck', { ask: true });
+        return;
+      }
+      if (code !== BOSS_CODE) {
+        socket.emit('bosscheck', { wrong: true });
+        if (++wrongCodes >= 8) socket.disconnect(true);
+        return;
+      }
+    }
+
     lastJoin = now;
     if (humans() >= MAX_HUMANS) {
       socket.emit('full', 'This server is full. Try again in a minute.');
       return;
     }
+    const room = data && data.mode === 'friends' ? friendsRoom : makeRoom(true);
     const name = cleanName(data && data.name);
-    const p = createPlayer(name, socket, false);
+    const p = createPlayer(room, name, socket, false);
     const pick = Number(data && data.color); // cosmetic only, so the server just checks it is a valid colour
     if (Number.isInteger(pick) && pick >= 0 && pick < COLOR_COUNT) p.color = pick;
     const sk = Number(data && data.skin); // cosmetic only
     if (Number.isInteger(sk) && sk >= 0 && sk < SKIN_COUNT) p.skin = sk;
     socket.data.player = p;
-    socket.emit('joined', { id: p.id, world: WORLD, name });
+    socket.emit('joined', { id: p.id, world: room.world, name, mode: room.solo ? 'bots' : 'friends', earn: room.earn });
   });
 
   // The client only says which way it wants to go. Position, speed and size are all computed here.
@@ -442,7 +511,9 @@ io.on('connection', (socket) => {
       p.dx = 0;
       p.dy = 0;
     } else {
-      const f = Math.min(1, m / 80);
+      // A small dead zone, then a smooth ramp up to full speed: tiny finger or mouse wobbles no longer jerk the cell around.
+      const s = clamp((m - 6) / 74, 0, 1);
+      const f = s * s * (3 - 2 * s);
       p.dx = (x / m) * f;
       p.dy = (y / m) * f;
     }
@@ -451,7 +522,7 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     const p = socket.data.player;
-    if (p) players.delete(p.id);
+    if (p) p.room.players.delete(p.id);
     const left = (ipCount.get(ip) || 1) - 1;
     if (left <= 0) ipCount.delete(ip);
     else ipCount.set(ip, left);

@@ -76,3 +76,10 @@ Gameplay constants (world size, speed, power-up durations) are at the top of `se
 - `public/index.html`: menu, HUD, styling
 - `public/game.js`: Phaser scene, smoothing, input, power-up effects
 - `public/howto.js`: the how-to-play animation
+
+## What changed in this version
+- Skins are now animated art (frog, pizza, alien, pumpkin, octopus, cactus, UFO, unicorn, fire, skull, dragon). "Random colour" is the free default with a small shimmer.
+- Pick your skin and your mode (Bots or Friends) on the start screen.
+- Bots mode = your own arena, coins on. Friends mode = shared arena, coins off.
+- The name ARC is protected: the game asks for the boss code every time it is typed.
+- Smoother steering: gentler start speed, eased turning, a dead zone, and a joystick that follows your thumb.

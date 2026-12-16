@@ -111,6 +111,16 @@
   #missions .mhead { font-weight: 800; color: var(--ink); }
   #gmenu { z-index: 12; }
   #shop { z-index: 14; }
+  #boss { z-index: 16; }
+  .seg { display: flex; gap: 8px; }
+  .seg button { margin-top: 0; padding: 10px 6px; font-size: 15px; color: var(--ink); background: var(--dish); border: 2px solid var(--line); }
+  .seg button.sel { color: var(--go-text); background: var(--go); border-color: var(--edge); }
+  #skin-strip { display: flex; gap: 8px; margin: 2px 0 4px; padding: 4px 2px 8px; overflow-x: auto; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
+  .sk { flex: 0 0 auto; width: 70px; padding: 4px 2px 5px; text-align: center; background: var(--dish); border: 2px solid var(--line); border-radius: 12px; cursor: pointer; }
+  .sk.sel { border-color: var(--go); box-shadow: 0 0 0 2px var(--go); }
+  .sk canvas { display: block; margin: 0 auto; }
+  .sk span { display: block; font-size: 11px; font-weight: 800; line-height: 1.2; }
+  .sk.more { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: var(--ink-soft); border-style: dashed; }
   #gmenu button { margin-top: 10px; }
   button.ghost { color: var(--ink); background: var(--dish); }
   button.ghost:hover { background: var(--line); }
@@ -118,8 +128,9 @@
   #skin-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
   .skin { padding: 8px 4px; text-align: center; background: var(--dish); border: 2px solid var(--line); border-radius: 12px; cursor: pointer; }
   .skin.sel { border-color: var(--go); box-shadow: 0 0 0 2px var(--go); }
-  .skin.lock .sicon { filter: grayscale(1); opacity: 0.55; }
-  .sicon { font-size: 30px; line-height: 1.2; }
+  
+  .sicon { height: 60px; display: flex; align-items: center; justify-content: center; }
+  .skin.lock canvas { filter: grayscale(1); opacity: 0.55; }
   .sname { font-size: 12px; font-weight: 800; }
   .sprice { font-size: 12px; color: var(--ink-soft); }
   #xpbar { height: 12px; margin: 6px 0 6px; background: var(--dish); border: 2px solid var(--edge); border-radius: 999px; overflow: hidden; }
@@ -157,6 +168,14 @@
     <p class="lede">Eat pellets to grow. Swallow smaller cells. Stay away from bigger ones.</p>
     <label for="name">Your name</label>
     <input id="name" type="text" maxlength="16" autocomplete="off" placeholder="Pick a name">
+    <label style="margin-top:14px">Who do you want to play with?</label>
+    <div class="seg">
+      <button id="mode-bots" class="modebtn" type="button">&#x1F916; Bots</button>
+      <button id="mode-friends" class="modebtn" type="button">&#x1F465; Friends</button>
+    </div>
+    <p id="mode-hint" class="small" style="min-height:38px"></p>
+    <label>Your skin</label>
+    <div id="skin-strip"></div>
     <button id="play" disabled>Connecting&hellip;</button>
     <button id="open-shop" class="ghost" type="button">Skins &amp; coins</button>
     <p id="menu-note" class="note">Steer with your mouse, or drag a finger.</p>
@@ -204,6 +223,17 @@
   </div>
 </div>
 
+<div id="boss" class="panel" hidden role="dialog" aria-modal="true" aria-labelledby="boss-title">
+  <div class="card">
+    <h2 id="boss-title">Hold on!</h2>
+    <p class="lede" id="boss-text">ARE YOU TRYING TO CHOOSE THE BOSS'S NAME? THEN WHAT'S THE CODE?</p>
+    <input id="boss-code" type="text" maxlength="20" autocomplete="off" placeholder="Secret code">
+    <button id="boss-go" type="button">Check code</button>
+    <button id="boss-cancel" class="ghost" type="button">Pick another name</button>
+    <p id="boss-note" class="note"></p>
+  </div>
+</div>
+
 <div id="how" class="panel" hidden role="dialog" aria-modal="true" aria-labelledby="how-title">
   <div class="card">
     <h2 id="how-title">How to play</h2>
@@ -217,6 +247,7 @@
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/phaser.min.js"></script>
 <script src="/howto.js"></script>
+<script src="/skins.js"></script>
 <script src="/game.js"></script>
 </body>
 </html>

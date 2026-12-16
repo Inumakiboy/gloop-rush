@@ -52,21 +52,9 @@
   }
   const daily = loadDaily();
   function saveDaily() { try { localStorage.setItem('petri-daily', JSON.stringify(daily)); } catch (_) { /* ignore */ } }
-  // ---- skins (cool objects drawn on your cell) ----
-  const SKINS = [
-    { name: 'Classic', icon: '', price: 0 },
-    { name: 'Frog', icon: '\uD83D\uDC38', price: 60 },
-    { name: 'Pizza', icon: '\uD83C\uDF55', price: 100 },
-    { name: 'Alien', icon: '\uD83D\uDC7E', price: 150 },
-    { name: 'Pumpkin', icon: '\uD83C\uDF83', price: 200 },
-    { name: 'Octopus', icon: '\uD83D\uDC19', price: 250 },
-    { name: 'Cactus', icon: '\uD83C\uDF35', price: 300 },
-    { name: 'UFO', icon: '\uD83D\uDEF8', price: 400 },
-    { name: 'Unicorn', icon: '\uD83E\uDD84', price: 500 },
-    { name: 'Fire', icon: '\uD83D\uDD25', price: 650 },
-    { name: 'Skull', icon: '\uD83D\uDC80', price: 800 },
-    { name: 'Dragon', icon: '\uD83D\uDC09', price: 1000 },
-  ];
+  // ---- skins: animated art lives in skins.js ----
+  const SKINS = GloopSkins.LIST;
+  const phaserPen = GloopSkins.phaserPen;
   // Referral codes: code -> free coins (each code works once per device)
   const CODES = { GLOOP50: 50, RUSH100: 100, SQUISH150: 150, FRIENDS250: 250, JACKPOT500: 500, ARCALION21: 5000 };
   const buzz = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* ignore */ } };
@@ -122,6 +110,8 @@
   let lastPos = { x: 2000, y: 2000, r: 18 };
   const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
   const joy = { touch: false, on: false, bx: 0, by: 0 }; // floating thumb joystick for phones
+  const JOY_R = 64;
+  const previews = []; // animated skin preview canvases (menu strip + shop)
   let coinsList = [];
   let lastMass = 0;
   let lastPop = 0;
@@ -225,7 +215,7 @@
       el.tabIndex = 0;
       const ic = document.createElement('div');
       ic.className = 'sicon';
-      ic.textContent = sk.icon || '\u25CF';
+      ic.append(makePreview(i, 56));
       const nm = document.createElement('div');
       nm.className = 'sname';
       nm.textContent = sk.name;
@@ -239,6 +229,7 @@
         else { shopNote('Not enough coins yet. Collect more or use a code!', true); return; }
         saveStats(stats);
         renderShop();
+        renderStrip();
         updateCoinsUI();
       };
       el.addEventListener('click', pick);
@@ -276,7 +267,103 @@
   renderShop();
   updateCoinsUI();
 
-  function join() {
+  // ---- animated skin previews (menu strip + shop) ----
+  function makePreview(id, size) {
+    const cv = document.createElement('canvas');
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = size * dpr;
+    cv.height = size * dpr;
+    cv.style.width = size + 'px';
+    cv.style.height = size + 'px';
+    const ctx = cv.getContext('2d');
+    ctx.scale(dpr, dpr);
+    previews.push({ cv, ctx, pen: GloopSkins.canvasPen(ctx), id, size, ph: Math.random() * 10 });
+    return cv;
+  }
+  function tickPreviews(ms) {
+    const t = ms / 1000;
+    if (!$('menu').hidden || !$('shop').hidden) {
+      for (let i = previews.length - 1; i >= 0; i--) {
+        const q = previews[i];
+        if (!q.cv.isConnected) { previews.splice(i, 1); continue; }
+        if (!q.cv.offsetParent) continue;
+        q.ctx.clearRect(0, 0, q.size, q.size);
+        GloopSkins.draw(q.pen, q.id, q.size / 2, q.size / 2 + q.size * 0.05, q.size * 0.23, t + q.ph, Math.sin(t * 0.7) * 0.8, Math.floor(t / 1.3 + q.id) % 10);
+      }
+    }
+    requestAnimationFrame(tickPreviews);
+  }
+  requestAnimationFrame(tickPreviews);
+
+  // Pick your skin right on the start screen (only skins you own are shown).
+  function renderStrip() {
+    const box = $('skin-strip');
+    box.textContent = '';
+    if (!stats.owned.includes(stats.skin)) stats.skin = 0;
+    for (const id of stats.owned.slice().sort((x, y) => x - y)) {
+      if (!SKINS[id]) continue;
+      const el = document.createElement('div');
+      el.className = 'sk' + (stats.skin === id ? ' sel' : '');
+      el.setAttribute('role', 'button');
+      el.tabIndex = 0;
+      const nm = document.createElement('span');
+      nm.textContent = id === 0 ? 'Random' : SKINS[id].name;
+      el.append(makePreview(id, 56), nm);
+      const pick = () => { stats.skin = id; saveStats(stats); renderStrip(); renderShop(); };
+      el.addEventListener('click', pick);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(); });
+      box.append(el);
+    }
+    const more = document.createElement('div');
+    more.className = 'sk more';
+    more.textContent = '+ More';
+    more.setAttribute('role', 'button');
+    more.tabIndex = 0;
+    more.addEventListener('click', openShop);
+    box.append(more);
+  }
+  renderStrip();
+
+  // Bots (solo arena, earn coins) or Friends (shared arena, show off skins)
+  let mode = 'bots';
+  try { if (localStorage.getItem('petri-mode') === 'friends') mode = 'friends'; } catch (_) { /* ignore */ }
+  let earn = true;
+  function setMode(m) {
+    mode = m;
+    try { localStorage.setItem('petri-mode', m); } catch (_) { /* ignore */ }
+    $('mode-bots').classList.toggle('sel', m === 'bots');
+    $('mode-friends').classList.toggle('sel', m === 'friends');
+    $('mode-hint').textContent = m === 'bots'
+      ? 'Your own arena full of bots. Gold coins and coin rewards are on, so this is where you earn.'
+      : 'The shared arena: your friends can join the same link and you all meet here (bots keep it busy). Coins are off, so show off your skins!';
+  }
+  $('mode-bots').addEventListener('click', () => setMode('bots'));
+  $('mode-friends').addEventListener('click', () => setMode('friends'));
+  setMode(mode);
+
+  // The name ARC belongs to the boss. The server asks for the code every time that name is used.
+  let lastCode = '';
+  let bossOk = ''; // remembered only until the page is reloaded, so quick retries don't ask again
+  const bossPanel = $('boss');
+  function askBoss(wrong) {
+    bossPanel.hidden = false;
+    $('boss-note').textContent = wrong ? "WRONG CODE! ONLY THE BOSS CAN BE ARC." : '';
+    $('boss-note').classList.toggle('err', !!wrong);
+    $('boss-code').value = '';
+    setTimeout(() => $('boss-code').focus(), 30);
+  }
+  function submitBoss() {
+    const code = $('boss-code').value.trim();
+    if (!code) return;
+    bossPanel.hidden = true;
+    join(code);
+  }
+  $('boss-go').addEventListener('click', submitBoss);
+  $('boss-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitBoss(); });
+  $('boss-cancel').addEventListener('click', () => { bossPanel.hidden = true; nameInput.value = ''; nameInput.focus(); });
+  socket.on('bosscheck', (d) => { playing = false; askBoss(!!(d && d.wrong)); });
+
+  function join(code) {
     if (!socket.connected || playing) return;
     const name = nameInput.value.trim();
     try { localStorage.setItem('petri-name', name); } catch (_) { /* ignore */ }
@@ -288,10 +375,12 @@
     lastMass = 0;
     prevOrbs = new Map();
     lvAtJoin = lvlOf(stats.xp);
-    socket.emit('join', { name, skin: stats.skin });
+    if (!stats.owned.includes(stats.skin)) stats.skin = 0;
+    lastCode = typeof code === 'string' && code ? code : bossOk;
+    socket.emit('join', { name, skin: stats.skin, mode, code: lastCode });
   }
 
-  playBtn.addEventListener('click', join);
+  playBtn.addEventListener('click', () => join());
   // One tap to try again: no menu in the way ("one more go" is the whole point).
   const retry = () => { $('dead').hidden = true; join(); };
   $('again').addEventListener('click', retry);
@@ -323,6 +412,7 @@
     $('score').hidden = true;
     $('chips').hidden = true;
     $('dead').hidden = true;
+    bossPanel.hidden = true;
     $('menu').hidden = false;
     });
 
@@ -331,6 +421,10 @@
   socket.on('joined', (d) => {
     myId = d.id;
     WORLD = d.world;
+    earn = d.earn !== false;
+    if (lastCode) bossOk = lastCode;
+    bossPanel.hidden = true;
+    if (!earn) toast('Friends arena: coins are off here. Show off your skin!');
     playing = true;
     nameInput.value = d.name;
     $('menu').hidden = true;
@@ -356,16 +450,17 @@
     stats.games++;
     saveStats(stats);
     const lv = lvlOf(stats.xp);
-    const bonusCoins = Math.floor(d.score / 20) + (lv > oldLevel ? 50 : 0);
+    const bonusCoins = earn ? Math.floor(d.score / 20) + (lv > oldLevel ? 50 : 0) : 0;
     addCoins(bonusCoins);
     const lo = xpFor(lv);
     const hi = xpFor(lv + 1);
     $('xpfill').style.width = Math.round(((stats.xp - lo) / (hi - lo)) * 100) + '%';
-    $('dead-level').textContent = (lv > oldLevel ? 'LEVEL UP! +50 coins! ' : '') + 'Level ' + (lv + 1) + ' ' + titleOf(lv) + '  \u00B7  +' + gain + ' XP  \u00B7  ' + (hi - stats.xp) + ' to next';
-    $('dead-dodge').textContent = 'Coins earned this run: ' + (runCoins + bonusCoins) + ' \uD83E\uDE99';
+    $('dead-level').textContent = (lv > oldLevel ? (earn ? 'LEVEL UP! +50 coins! ' : 'LEVEL UP! ') : '') + 'Level ' + (lv + 1) + ' ' + titleOf(lv) + '  \u00B7  +' + gain + ' XP  \u00B7  ' + (hi - stats.xp) + ' to next';
+    $('dead-dodge').textContent = earn ? 'Coins earned this run: ' + (runCoins + bonusCoins) + ' \uD83E\uDE99' : 'Friends arena: no coins here. Switch to Bots to earn some!';
     showMenuStats();
     renderMissions();
     renderShop();
+    renderStrip();
     updateCoinsUI();
     $('combo').textContent = '';
     $('hud').hidden = true;
@@ -389,7 +484,7 @@
       seen.add(id);
       let e = ents.get(id);
       if (!e) {
-        e = { x, y, r, c, name, tx: x, ty: y, tr: r, dx: 0, dy: 0, fx: 0, skin: 0 };
+        e = { x, y, r, c, name, tx: x, ty: y, tr: r, dx: 0, dy: 0, fx: 0, skin: 0, ang: 0, ph: Math.random() * 10 };
         ents.set(id, e);
       }
       e.dx = x - e.tx; // movement since the last update, used for the speed trail
@@ -443,7 +538,7 @@
       this.g = this.add.graphics();
       this.labels = new Map();
       this.orbIcons = new Map();
-      this.skins = new Map();
+      this.pen = phaserPen(this.g);
       this.parts = [];
       this.sendAt = 0;
       const isTouch = (p) => p.wasTouch || (p.event && p.event.pointerType === 'touch');
@@ -468,7 +563,7 @@
       const W = this.scale.width;
       const H = this.scale.height;
       const dt = delta / 1000;
-      const k = 1 - Math.exp(-dt * 18); // frame-rate independent smoothing
+      const k = 1 - Math.exp(-dt * 13); // frame-rate independent smoothing
       const th = theme();
       const pulse = Math.sin(time / 230);
 
@@ -476,6 +571,12 @@
         e.x += (e.tx - e.x) * k;
         e.y += (e.ty - e.y) * k;
         e.r += (e.tr - e.r) * k;
+        const mv = Math.hypot(e.dx, e.dy);
+        if (mv > 0.4) { // face the way it is moving (skins look in that direction)
+          let da = Math.atan2(e.dy, e.dx) - e.ang;
+          da = Math.atan2(Math.sin(da), Math.cos(da));
+          e.ang += da * Math.min(1, dt * 8);
+        }
       }
 
       const me = ents.get(myId);
@@ -483,14 +584,24 @@
       const cx = lastPos.x;
       const cy = lastPos.y;
       // Zoom out as we grow, but never show more than the server sends us.
-      const sc = Math.max(1 - (lastPos.r - 18) * 0.0025, 0.45, W / 3600, H / 2100);
+      // Small screens start more zoomed out, so a small cell has room to turn. The zoom eases instead of jumping.
+      const base = Math.max(0.55, Math.min(1, Math.min(W, H) / 620));
+      const target = Math.max(base * (1 - (lastPos.r - 18) * 0.0025), 0.3, W / 3800, H / 2200);
+      this.scz = this.scz ? this.scz + (target - this.scz) * (1 - Math.exp(-dt * 3)) : target;
+      const sc = Math.max(this.scz, W / 3800, H / 2200);
       const sx = (x) => (x - cx) * sc + W / 2;
       const sy = (y) => (y - cy) * sc + H / 2;
 
       // Steering: tell the server which way the pointer is relative to screen centre.
       if (playing && time >= this.sendAt) {
         this.sendAt = time + 33;
-        if (joy.touch) socket.volatile.emit('input', joy.on ? { x: mouse.x - joy.bx, y: mouse.y - joy.by } : { x: 0, y: 0 });
+        if (joy.on) { // the stick follows your thumb if you drag past its edge, so long drags never "run out" of stick
+          const jdx = mouse.x - joy.bx;
+          const jdy = mouse.y - joy.by;
+          const jm = Math.hypot(jdx, jdy);
+          if (jm > JOY_R) { joy.bx += (jdx / jm) * (jm - JOY_R); joy.by += (jdy / jm) * (jm - JOY_R); }
+        }
+        if (joy.touch) socket.volatile.emit('input', joy.on ? { x: ((mouse.x - joy.bx) * 80) / JOY_R, y: ((mouse.y - joy.by) * 80) / JOY_R } : { x: 0, y: 0 });
         else socket.volatile.emit('input', { x: mouse.x - W / 2, y: mouse.y - H / 2 });
       }
 
@@ -563,7 +674,6 @@
       const list = [...ents.entries()].sort((a, b) => a[1].r - b[1].r);
       const liveLabels = new Set();
       for (const [id, e] of list) {
-        const col = PALETTE[e.c];
         const r = e.r * sc;
         const px = sx(e.x);
         const py = sy(e.y);
@@ -581,10 +691,7 @@
           }
         }
 
-        g.fillStyle(col, 1);
-        g.fillCircle(px, py, r);
-        g.lineStyle(Math.max(2, 3 * sc), darker(col), 1);
-        g.strokeCircle(px, py, r);
+        GloopSkins.draw(this.pen, e.skin | 0, px, py, r, time / 1000 + e.ph, e.ang, e.c); // the skin IS the body, not an icon inside a circle
 
         if (e.fx & 2) { // shield ring
           g.fillStyle(0x3a86ff, 0.14);
@@ -599,25 +706,12 @@
           t = this.add.text(0, 0, e.name, { fontFamily: '"Avenir Next","Trebuchet MS",sans-serif', fontSize: '18px', fontStyle: 'bold', color: '#ffffff', stroke: '#17323a', strokeThickness: 4 }).setOrigin(0.5).setDepth(10);
           this.labels.set(id, t);
         }
-        if (e.skin && SKINS[e.skin]) { // skin: a big emoji object drawn on the cell
-          let st = this.skins.get(id);
-          if (!st || st.getData('k') !== e.skin) {
-            if (st) st.destroy();
-            st = this.add.text(0, 0, SKINS[e.skin].icon, { fontSize: '48px' }).setOrigin(0.5).setDepth(8).setData('k', e.skin);
-            this.skins.set(id, st);
-          }
-          st.setPosition(px, py).setScale(Math.max(0.15, r / 32));
-        }
         t.setVisible(r > 9);
-        t.setPosition(px, py + (e.skin ? r * 0.72 : 0));
+        t.setPosition(px, py + (e.skin ? r * 1.35 + 6 : 0)); // skinned cells keep their name below the art
         t.setScale(Math.max(0.5, Math.min(2.2, r / 30)));
       }
       for (const [id, t] of this.labels) {
         if (!liveLabels.has(id)) { t.destroy(); this.labels.delete(id); }
-      }
-      for (const [id, t] of this.skins) {
-        const en = ents.get(id);
-        if (!en || !en.skin) { t.destroy(); this.skins.delete(id); }
       }
 
       // Particles
@@ -638,9 +732,9 @@
         const jx = mouse.x - joy.bx;
         const jy = mouse.y - joy.by;
         const jm = Math.hypot(jx, jy) || 1;
-        const k2 = Math.min(1, 60 / jm);
+        const k2 = Math.min(1, JOY_R / jm);
         g.lineStyle(3, 0xffffff, 0.4);
-        g.strokeCircle(joy.bx, joy.by, 60);
+        g.strokeCircle(joy.bx, joy.by, JOY_R);
         g.fillStyle(0xffffff, 0.3);
         g.fillCircle(joy.bx + jx * k2, joy.by + jy * k2, 24);
       }
