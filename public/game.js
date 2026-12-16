@@ -62,6 +62,12 @@
   let muted = false;
   try { muted = localStorage.getItem('petri-mute') === '1'; } catch (_) { /* ignore */ }
   let actx = null;
+  function audioCtx() {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    return actx;
+  }
+  // [start Hz, seconds, wave, volume, optional end Hz (a glide)]
   const SFX = {
     pop: [[620, 0.05, 'sine', 0.05]],
     coin: [[990, 0.05, 'square', 0.03], [1320, 0.08, 'square', 0.03]],
@@ -69,27 +75,136 @@
     hit: [[140, 0.25, 'sawtooth', 0.1]],
     dodge: [[660, 0.06, 'square', 0.04], [990, 0.1, 'square', 0.04]],
     warn: [[330, 0.15, 'square', 0.05], [330, 0.15, 'square', 0.05], [330, 0.15, 'square', 0.05]],
-    dead: [[300, 0.15, 'sawtooth', 0.08], [180, 0.3, 'sawtooth', 0.08]],
+    dead: [[300, 0.15, 'sawtooth', 0.08, 220], [180, 0.3, 'sawtooth', 0.08, 70]],
     troll: [[400, 0.1, 'square', 0.07], [250, 0.2, 'square', 0.07]],
+    eat: [[240, 0.09, 'sine', 0.12, 520], [520, 0.07, 'sine', 0.09, 760]], // a happy gulp
+    whoosh: [[260, 0.28, 'triangle', 0.07, 1300]], // speed boost
+    shield: [[880, 0.09, 'sine', 0.07], [1175, 0.09, 'sine', 0.07], [1568, 0.18, 'sine', 0.06]],
+    magnet: [[700, 0.14, 'triangle', 0.07, 300], [300, 0.14, 'triangle', 0.07, 700]],
+    jackpot: [[523, 0.07, 'triangle', 0.08], [659, 0.07, 'triangle', 0.08], [784, 0.07, 'triangle', 0.08], [1047, 0.07, 'triangle', 0.08], [1319, 0.22, 'triangle', 0.08]],
+    levelup: [[392, 0.1, 'triangle', 0.09], [523, 0.1, 'triangle', 0.09], [659, 0.1, 'triangle', 0.09], [784, 0.3, 'triangle', 0.09]],
+    combo: [[740, 0.06, 'sine', 0.06], [988, 0.1, 'sine', 0.06]],
+    tick: [[900, 0.03, 'sine', 0.03]],
   };
   function sfx(kind) {
     if (muted) return;
     try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      if (actx.state === 'suspended') actx.resume();
-      let at = actx.currentTime;
-      for (const [f, d, type, v] of SFX[kind]) {
-        const o = actx.createOscillator();
-        const gn = actx.createGain();
-        o.type = type; o.frequency.value = f;
+      const c = audioCtx();
+      let at = c.currentTime;
+      for (const [f, d, type, v, f2] of SFX[kind]) {
+        const o = c.createOscillator();
+        const gn = c.createGain();
+        o.type = type; o.frequency.setValueAtTime(f, at);
+        if (f2) o.frequency.exponentialRampToValueAtTime(f2, at + d);
         gn.gain.setValueAtTime(v, at);
         gn.gain.exponentialRampToValueAtTime(0.001, at + d);
-        o.connect(gn).connect(actx.destination);
+        o.connect(gn).connect(c.destination);
         o.start(at); o.stop(at + d);
         at += d * 1.05;
       }
     } catch (_) { /* audio not available */ }
   }
+
+  // ---- background music: a calm, endless tune made live in the browser (no audio files to download) ----
+  let musicOn = true;
+  try { musicOn = localStorage.getItem('petri-music') !== '0'; } catch (_) { /* ignore */ }
+  const music = (() => {
+    const BPM = 78;
+    const STEP = 60 / BPM / 2; // one eighth note
+    const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+    // Am7 -> Fmaj7 -> Cmaj7 -> G6, one bar each
+    const BARS = [
+      { bass: 45, pad: [57, 60, 64, 67], arp: [57, 60, 64, 67, 72] },
+      { bass: 41, pad: [53, 57, 60, 64], arp: [53, 57, 60, 64, 69] },
+      { bass: 48, pad: [55, 60, 64, 71], arp: [60, 64, 67, 71, 76] },
+      { bass: 43, pad: [55, 59, 62, 64], arp: [55, 59, 62, 64, 71] },
+    ];
+    const SHAPE = [0, 2, 1, 3, 2, 4, 3, 1]; // which chord note each eighth plays
+    let master = null; let echo = null; let noiseBuf = null;
+    let timer = null; let step = 0; let nextT = 0;
+
+    function build(c) {
+      master = c.createGain();
+      master.gain.value = 0;
+      master.connect(c.destination);
+      echo = c.createGain(); // a soft dreamy echo for the plucks
+      const dl = c.createDelay(1); dl.delayTime.value = STEP * 3;
+      const fb = c.createGain(); fb.gain.value = 0.35;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1800;
+      const wet = c.createGain(); wet.gain.value = 0.5;
+      echo.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(master);
+      noiseBuf = c.createBuffer(1, c.sampleRate * 0.2, c.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    function tone(c, type, freq, at, dur, vol, attack, dest, detune) {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = type; o.frequency.value = freq; if (detune) o.detune.value = detune;
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(vol, at + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(g).connect(dest);
+      o.start(at); o.stop(at + dur + 0.05);
+    }
+    function schedule(c, i, at) {
+      const bar = BARS[Math.floor(i / 8) % 4];
+      const n = i % 8;
+      const busy = playing; // a bit livelier while you are in a match
+      if (n === 0) { // pad: a slow, soft chord
+        const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+        lp.connect(master);
+        for (const m of bar.pad) {
+          tone(c, 'sine', mtof(m), at, STEP * 8 + 0.6, 0.03, 0.9, lp, -4);
+          tone(c, 'triangle', mtof(m), at, STEP * 8 + 0.6, 0.012, 0.9, lp, 5);
+        }
+        tone(c, 'sine', mtof(bar.bass), at, STEP * 3.5, 0.08, 0.02, master);
+      }
+      if (n === 4) tone(c, 'sine', mtof(bar.bass), at, STEP * 3, busy ? 0.08 : 0.05, 0.02, master);
+      const play = busy ? Math.random() < 0.85 : n % 2 === 0 && Math.random() < 0.8;
+      if (play) { // pluck
+        const note = bar.arp[SHAPE[n]] + (Math.random() < 0.12 ? 12 : 0);
+        const dest = c.createGain(); dest.gain.value = 1;
+        dest.connect(master); dest.connect(echo);
+        tone(c, 'triangle', mtof(note), at, 0.45, 0.05, 0.008, dest);
+      }
+      if (busy && n % 2 === 1 && noiseBuf) { // tiny shaker
+        const src = c.createBufferSource(); src.buffer = noiseBuf;
+        const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6000;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.012, at); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
+        src.connect(hp).connect(g).connect(master);
+        src.start(at); src.stop(at + 0.08);
+      }
+    }
+    function tick() {
+      try {
+        const c = audioCtx();
+        while (nextT < c.currentTime + 0.3) { schedule(c, step, nextT); nextT += STEP; step++; }
+      } catch (_) { /* audio not available */ }
+    }
+    return {
+      start() {
+        if (!musicOn || document.hidden) return;
+        try {
+          const c = audioCtx();
+          if (!master) build(c);
+          master.gain.cancelScheduledValues(c.currentTime);
+          master.gain.setTargetAtTime(0.9, c.currentTime, 0.6); // fade in
+          if (!timer) { nextT = c.currentTime + 0.1; timer = setInterval(tick, 90); }
+        } catch (_) { /* audio not available */ }
+      },
+      stop() {
+        if (timer) { clearInterval(timer); timer = null; }
+        try { if (master && actx) { master.gain.cancelScheduledValues(actx.currentTime); master.gain.setTargetAtTime(0, actx.currentTime, 0.15); } } catch (_) { /* ignore */ }
+      },
+    };
+  })();
+  // Browsers only allow sound after a tap or key press, so the music begins with your first one.
+  ['pointerdown', 'keydown', 'touchend'].forEach((ev) => window.addEventListener(ev, () => music.start(), { once: false, passive: true }));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) music.stop(); else music.start(); });
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button')) sfx('tick'); });
+  const fxQueue = []; // visual effects requested by network events, drawn by the scene
 
   const THEMES = {
     light: { outside: 0xcfdcd4, dish: 0xeef4f0, grid: 0xdce7e0 },
@@ -115,6 +230,7 @@
   let coinsList = [];
   let lastMass = 0;
   let lastPop = 0;
+  let lastCb = 0;
   let runCoins = 0;
   let shakeReq = false;
   const stats = loadStats();
@@ -132,7 +248,7 @@
   });
   syncThemeButton();
   const muteBtn = $('mute');
-  const syncMute = () => { muteBtn.textContent = muted ? 'Sound off' : 'Sound on'; };
+  const syncMute = () => { muteBtn.textContent = muted ? 'Sound effects: off' : 'Sound effects: on'; };
   muteBtn.addEventListener('click', () => {
     muted = !muted;
     try { localStorage.setItem('petri-mute', muted ? '1' : '0'); } catch (_) { /* ignore */ }
@@ -140,6 +256,15 @@
     sfx('pop');
   });
   syncMute();
+  const musicBtn = $('music');
+  const syncMusic = () => { musicBtn.textContent = musicOn ? 'Music: on' : 'Music: off'; };
+  musicBtn.addEventListener('click', () => {
+    musicOn = !musicOn;
+    try { localStorage.setItem('petri-music', musicOn ? '1' : '0'); } catch (_) { /* ignore */ }
+    syncMusic();
+    if (musicOn) music.start(); else music.stop();
+  });
+  syncMusic();
 
   // ------------------------------------------------------------------ menu
   const nameInput = $('name');
@@ -438,6 +563,8 @@
     playing = false;
     sfx('dead');
     buzz(220);
+    fxQueue.push({ t: 'death' });
+    shakeReq = true;
     $('dead-by').textContent = 'Eaten by ' + d.by;
     $('dead-score').textContent = d.score;
     const oldLevel = lvAtJoin;
@@ -457,6 +584,7 @@
     $('xpfill').style.width = Math.round(((stats.xp - lo) / (hi - lo)) * 100) + '%';
     $('dead-level').textContent = (lv > oldLevel ? (earn ? 'LEVEL UP! +50 coins! ' : 'LEVEL UP! ') : '') + 'Level ' + (lv + 1) + ' ' + titleOf(lv) + '  \u00B7  +' + gain + ' XP  \u00B7  ' + (hi - stats.xp) + ' to next';
     $('dead-dodge').textContent = earn ? 'Coins earned this run: ' + (runCoins + bonusCoins) + ' \uD83E\uDE99' : 'Friends arena: no coins here. Switch to Bots to earn some!';
+    if (lv > oldLevel) setTimeout(() => { sfx('levelup'); }, 700);
     showMenuStats();
     renderMissions();
     renderShop();
@@ -471,12 +599,14 @@
 
   socket.on('power', (d) => {
     toast(TOAST[d.t] || 'Power-up!');
-    sfx(d.t === 4 ? 'troll' : 'power');
+    sfx(['whoosh', 'shield', 'magnet', 'power', 'troll', 'jackpot'][d.t] || 'power');
+    fxQueue.push({ t: 'ring', color: ORB_COLOR[d.t] || 0xffffff, big: true });
+    if (d.t === 5) fxQueue.push({ t: 'confetti' });
     if (d.t !== 4) bump('orbs', 1, 'add');
     buzz(d.t === 4 ? 120 : 30);
   });
-  socket.on('coin', (d) => { addCoins(d.n); runCoins += d.n; bump('coins', d.n, 'add'); sfx('coin'); });
-  socket.on('ate', () => { bump('eat', 1, 'add'); buzz(25); });
+  socket.on('coin', (d) => { addCoins(d.n); runCoins += d.n; bump('coins', d.n, 'add'); sfx('coin'); fxQueue.push({ t: 'coin' }); });
+  socket.on('ate', () => { bump('eat', 1, 'add'); buzz(25); sfx('eat'); fxQueue.push({ t: 'ring', color: 0xffffff, big: false }, { t: 'feast' }); });
 
   socket.on('state', (s) => {
     const seen = new Set();
@@ -495,7 +625,9 @@
     pellets = s.f;
     coinsList = s.co || [];
     const nowT = performance.now();
-    if (s.you.m > lastMass && lastMass && nowT - lastPop > 90) { sfx('pop'); lastPop = nowT; }
+    if (s.you.m > lastMass && lastMass && nowT - lastPop > 90) { sfx('pop'); fxQueue.push({ t: 'nom' }); lastPop = nowT; }
+    if (s.you.cb && s.you.cb !== lastCb && s.you.cb % 10 === 0) { sfx('combo'); fxQueue.push({ t: 'ring', color: 0xffc43d, big: false }); }
+    lastCb = s.you.cb || 0;
     lastMass = s.you.m;
     bump('mass', s.you.m, 'max');
     bump('combo', s.you.cb, 'max');
@@ -540,6 +672,8 @@
       this.orbIcons = new Map();
       this.pen = phaserPen(this.g);
       this.parts = [];
+      this.rings = [];
+      this.bubbles = Array.from({ length: 26 }, () => ({ nx: Math.random(), ny: Math.random(), r: 6 + Math.random() * 26, sp: 0.01 + Math.random() * 0.03, ph: Math.random() * 6 }));
       this.sendAt = 0;
       const isTouch = (p) => p.wasTouch || (p.event && p.event.pointerType === 'touch');
       this.input.on('pointermove', (p) => { mouse.x = p.x; mouse.y = p.y; });
@@ -550,12 +684,13 @@
       this.input.on('pointerup', (p) => { if (isTouch(p)) joy.on = false; });
     }
 
-    burst(x, y, color) {
-      for (let i = 0; i < 22; i++) {
+    burst(x, y, color, n = 22, speed = 1) {
+      for (let i = 0; i < n && this.parts.length < 500; i++) {
         const a = Math.random() * Math.PI * 2;
-        const sp = 70 + Math.random() * 190;
+        const sp = (70 + Math.random() * 190) * speed;
         const life = 0.5 + Math.random() * 0.45;
-        this.parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life, color });
+        const col = color === 'rainbow' ? GloopSkins.hsl(Math.random() * 360, 90, 60) : color === 'candy' ? PALETTE[(Math.random() * PALETTE.length) | 0] : color;
+        this.parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life, color: col });
       }
     }
 
@@ -571,6 +706,9 @@
         e.x += (e.tx - e.x) * k;
         e.y += (e.ty - e.y) * k;
         e.r += (e.tr - e.r) * k;
+        if ((e.fx & 1) && this.parts.length < 400 && Math.random() < 0.8) { // speed boost leaves a glowing trail
+          this.parts.push({ x: e.x - Math.cos(e.ang) * e.r * 0.8 + (Math.random() - 0.5) * e.r * 0.5, y: e.y - Math.sin(e.ang) * e.r * 0.8 + (Math.random() - 0.5) * e.r * 0.5, vx: -Math.cos(e.ang) * 30, vy: -Math.sin(e.ang) * 30, life: 0.4, max: 0.4, color: PALETTE[e.c] });
+        }
         const mv = Math.hypot(e.dx, e.dy);
         if (mv > 0.4) { // face the way it is moving (skins look in that direction)
           let da = Math.atan2(e.dy, e.dx) - e.ang;
@@ -581,6 +719,17 @@
 
       const me = ents.get(myId);
       if (me) lastPos = { x: me.x, y: me.y, r: me.r };
+      // Effects asked for by network events (eating, coins, power-ups, dying)
+      while (fxQueue.length) {
+        const f = fxQueue.shift();
+        const an = Math.random() * Math.PI * 2;
+        if (f.t === 'ring') this.rings.push({ life: 0.6, max: 0.6, color: f.color, big: f.big });
+        else if (f.t === 'nom') this.burst(lastPos.x + Math.cos(an) * lastPos.r, lastPos.y + Math.sin(an) * lastPos.r, me ? PALETTE[me.c] : 0xffffff, 4, 0.4);
+        else if (f.t === 'coin') this.burst(lastPos.x, lastPos.y, 0xffd23f, 12, 0.8);
+        else if (f.t === 'feast') this.burst(lastPos.x, lastPos.y, 'candy', 26, 1.1);
+        else if (f.t === 'confetti') this.burst(lastPos.x, lastPos.y, 'rainbow', 70, 1.6);
+        else if (f.t === 'death') this.burst(lastPos.x, lastPos.y, 'candy', 60, 1.5);
+      }
       const cx = lastPos.x;
       const cy = lastPos.y;
       // Zoom out as we grow, but never show more than the server sends us.
@@ -630,6 +779,19 @@
       for (let y = Math.max(0, Math.floor(top / 100) * 100); y <= Math.min(WORLD, bottom); y += 100) g.lineBetween(sx(Math.max(0, left)), sy(y), sx(Math.min(WORLD, right)), sy(y));
 
       if (shakeReq) { shakeReq = false; this.cameras.main.shake(200, 0.012); }
+
+      // Drifting background bubbles (they move a little slower than the world, so the dish feels deep)
+      const dark = document.documentElement.dataset.theme === 'dark';
+      for (const b of this.bubbles) {
+        b.ny -= b.sp * dt;
+        if (b.ny < -0.1) { b.ny = 1.1; b.nx = Math.random(); }
+        const bx = (((b.nx * W - cx * sc * 0.15 + Math.sin(time / 1500 + b.ph) * 12) % W) + W) % W;
+        const by = b.ny * H;
+        g.fillStyle(dark ? 0x6fd0e6 : 0x7fae9c, dark ? 0.07 : 0.12);
+        g.fillCircle(bx, by, b.r);
+        g.lineStyle(1.5, dark ? 0x9fe6f5 : 0x6a9a88, dark ? 0.12 : 0.2);
+        g.strokeCircle(bx, by, b.r);
+      }
 
       // Pellets
       for (const [x, y, c] of pellets) {
@@ -725,6 +887,16 @@
         p.vy *= 0.96;
         g.fillStyle(p.color, p.life / p.max);
         g.fillCircle(sx(p.x), sy(p.y), (2 + 5 * (p.life / p.max)) * sc + 1);
+      }
+
+      // Expanding rings around you (eating, power-ups, combos)
+      for (let i = this.rings.length - 1; i >= 0; i--) {
+        const q = this.rings[i];
+        q.life -= dt;
+        if (q.life <= 0) { this.rings.splice(i, 1); continue; }
+        const kk = 1 - q.life / q.max;
+        g.lineStyle(Math.max(2, 5 * sc * (1 - kk)), q.color, 1 - kk);
+        g.strokeCircle(sx(lastPos.x), sy(lastPos.y), (lastPos.r + (q.big ? 130 : 70) * kk) * sc);
       }
 
       // Thumb joystick (phones)

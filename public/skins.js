@@ -444,7 +444,7 @@
     sk.draw(p, x, y, r, t, a || 0, c | 0);
   }
 
-  const api = { LIST, PAL, draw, canvasPen, phaserPen };
+  const api = { LIST, PAL, draw, canvasPen, phaserPen, hsl };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GloopSkins = api;
 })(typeof window !== 'undefined' ? window : this);

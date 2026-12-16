@@ -83,3 +83,9 @@ Gameplay constants (world size, speed, power-up durations) are at the top of `se
 - Bots mode = your own arena, coins on. Friends mode = shared arena, coins off.
 - The name ARC is protected: the game asks for the boss code every time it is typed.
 - Smoother steering: gentler start speed, eased turning, a dead zone, and a joystick that follows your thumb.
+
+## Music and effects
+- Background music is generated live in the browser (no audio files). It starts with your first tap or key press, gets a bit livelier during a match, and pauses when the tab is hidden.
+- Menu has separate **Music** and **Sound effects** switches (saved on the device).
+- New sounds: eating, speed, shield, magnet, jackpot, combo milestones, level up, button taps.
+- New visuals: drifting background bubbles, expanding rings, coin sparkles, confetti on jackpot, speed trail, bigger death burst.
